@@ -2,19 +2,28 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
-build/
-dist/
 .venv/
 .pytest_cache/
 .ruff_cache/
+build/
+dist/
 
 # Node / frontend
-frontend/node_modules/
-frontend/dist/
-frontend/tsconfig.tsbuildinfo
+node_modules/
 npm-debug.log*
+*.tsbuildinfo
+*.local
 
-# WalmAI state
+# Android (Capacitor)
+android/.gradle/
+android/app/build/
+android/build/
+android/.cxx/
+android/captures/
+android/local.properties
+android/app/build.gradle.kt.bak
+
+# WalmAI runtime state
 *.log
 server.pid
 server.json
@@ -22,3 +31,6 @@ server.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Local planning artifacts (keep specs/ tracked, drafts not)
+*.draft.md
