@@ -24,12 +24,27 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   `/v1/walmai/state` GET/POST for client-announced states.
 - **Mobile edition APK** rebuilt from the new interface
   (`frontend/android`, Capacitor 9, debug 6.4 MB).
+- **Release signing** (spec 006): `scripts/release-key.ps1` generates the
+  release keystore OUTSIDE the repo (`~/.walmai/walmai-release.keystore`,
+  creds via Gradle user properties — never committed); `scripts/build-release.ps1`
+  runs the whole signed pipeline (vite → cap sync → assembleRelease →
+  apksigner verify → `~/.walmai/releases/walmai-<ver>.apk`). First signed
+  APK: 2.81 MB (R8-minified), versionName 0.2.0 / versionCode 200,
+  certificate `CN=WalmAI Release` verified.
 - Spec-driven development scaffolding: constitution + specs 001–006,
   ATTRIBUTION.md licence ledger (OpenJarvis/OpenUltron Apache-2.0,
   VoiceStudio AGPL-3.0 + CC-BY-NC weights flagged for the sale decision).
 - Tests: +12 (voice backend routing, orb state bridge) — 32 total green.
 
 ### Changed
+- **CORS scoped, not wildcard** (spec 006 / Constitution VI): origins are now
+  exactly the WalmAI clients (Vite dev servers, Capacitor WebView origins,
+  loopback) via OpenJarvis `create_app(cors_origins=...)`; the duplicate
+  wildcard middleware is gone. Live-verified: `evil.com` and `null` origins
+  rejected, `https://localhost` + `http://127.0.0.1:5173` allowed.
+  `OPENJARVIS_CORS_ORIGINS` still overrides for exotic setups.
+- Mobile APK versionName/versionCode auto-sync from `pyproject.toml`
+  (single source of truth; versionCode = major*10000 + minor*100 + patch).
 - `services.py` serves the UI from `frontend/` (vite dev in dev mode).
 - Frontend rebrand pass: assistant-name strings flow from branding
   (`aiName()`), About section is WalmAI's own, analytics stay neutralized.

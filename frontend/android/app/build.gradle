@@ -7,14 +7,41 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Single source of truth for the version (spec 006): the repo-root
+// pyproject.toml (frontend/android/../../pyproject.toml). versionCode is
+// derived from semver so the APK always matches the Python package.
+def pyprojectFile = rootProject.file("../../pyproject.toml")
+def pyprojectText = pyprojectFile.exists() ? pyprojectFile.text : ""
+def vMatcher = pyprojectText =~ /(?m)^version\s*=\s*"([^"]+)"/
+def walmaiVersion = vMatcher.find() ? vMatcher.group(1) : "0.0.0"
+def vParts = walmaiVersion.tokenize(".")
+def vMajor = vParts.size() > 0 ? vParts[0] : "0"
+def vMinor = vParts.size() > 1 ? vParts[1] : "0"
+def vPatchMatch = (vParts.size() > 2 ? vParts[2] : "0") =~ /^(\d+)/
+def vPatch = vPatchMatch.find() ? vPatchMatch.group(1) : "0"
+def walmaiVersionCode = 1
+try {
+    walmaiVersionCode = (vMajor as int) * 10000 + (vMinor as int) * 100 + (vPatch as int)
+} catch (Exception ignored) {
+    walmaiVersionCode = 1
+}
+
+// Release signing (spec 006): the key lives OUTSIDE the repo —
+// ~/.walmai/walmai-release.keystore, credentials in ~/.gradle/gradle.properties
+// (written once by scripts/release-key.ps1). Without a key, release builds
+// stay unsigned (debug key) — never ship those for sale.
+def ksFileProp = project.findProperty("walmai.keystoreFile")
+def ksStorePass = project.findProperty("walmai.storePassword")
+def hasWalmaiKeystore = (ksFileProp != null) && (ksStorePass != null) && new File(ksFileProp.toString()).exists()
+
 android {
     namespace = "com.walmai.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.walmai.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode walmaiVersionCode
+        versionName walmaiVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,8 +49,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        walmaiRelease {
+            if (hasWalmaiKeystore) {
+                storeFile new File(ksFileProp.toString())
+                storePassword ksStorePass.toString()
+                keyAlias (project.findProperty("walmai.keyAlias") ?: "walmai").toString()
+                keyPassword (project.findProperty("walmai.keyPassword") ?: ksStorePass).toString()
+            }
+        }
+    }
     buildTypes {
         release {
+            if (hasWalmaiKeystore) {
+                signingConfig signingConfigs.walmaiRelease
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

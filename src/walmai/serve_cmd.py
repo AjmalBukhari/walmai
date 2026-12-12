@@ -147,7 +147,39 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     # ---- 4. FastAPI app: OpenJarvis create_app + WalmAI router -----------
     from openjarvis.server.app import create_app
 
-    app = create_app(engine, model_name, config=oj_config, engine_name=engine_name)
+    # CORS (spec 006, Constitution VI local-first): scoped to exactly the
+    # origins WalmAI's clients use — the Vite dev servers, the Capacitor
+    # WebView origins (mobile edition), and plain loopback browser tabs.
+    # OpenJarvis create_app owns the CORS middleware (outermost, credentials
+    # aware); adding a second wildcard middleware here would duplicate ACAO
+    # headers and let ANY website in the user's browser read the API.
+    # OPENJARVIS_CORS_ORIGINS (comma-separated) still overrides for exotic setups.
+    _cors_env = os.environ.get("OPENJARVIS_CORS_ORIGINS", "").strip()
+    _cors_origins = (
+        None
+        if _cors_env
+        else [
+            # Vite dev servers (desktop dev + direct browser use)
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5174",
+            # Capacitor WebView origins (mobile edition):
+            #   Android -> https://localhost (WebViewAssetLoader)
+            #   iOS     -> capacitor://localhost / ionic://localhost
+            "https://localhost",
+            "http://localhost",
+            "capacitor://localhost",
+            "ionic://localhost",
+        ]
+    )
+    app = create_app(
+        engine,
+        model_name,
+        config=oj_config,
+        engine_name=engine_name,
+        cors_origins=_cors_origins,
+    )
     from walmai.server_routes import router
 
     app.include_router(router)
@@ -159,20 +191,9 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     ultron_mount.mount(app)
 
-    # The mobile app (Capacitor) calls this server cross-origin from its own
-    # WebView origin; local-first tool, so allow any origin here. Desktop and
-    # the Vite proxy stay same-origin and are unaffected.
-    try:
-        from starlette.middleware.cors import CORSMiddleware
-
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=["*"],
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
-    except Exception:
-        pass
+    # CORS is configured above via create_app(cors_origins=...) — scoped, not
+    # wildcard. No extra middleware here (duplicate ACAO headers would break
+    # browser clients).
 
     # ---- 5. Ports -------------------------------------------------------
     bind_host = host or wcfg.server.host or "127.0.0.1"
