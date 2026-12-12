@@ -218,6 +218,15 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     # that registers in ~/.openjarvis/server.pid and refuses to start when another
     # OpenJarvis-family server (e.g. OpenUltron) is already registered. WalmAI
     # keeps its own state in ~/.walmai/server.json instead.
+
+    # Pre-warm engines (spec 003 Phase 2): load the whisper STT model in a
+    # daemon thread so the first voice request is instant. Never blocks startup.
+    import threading
+
+    from walmai import voice as _voice
+
+    threading.Thread(target=_voice.prewarm, daemon=True, name="voice-prewarm").start()
+
     try:
         import uvicorn
 

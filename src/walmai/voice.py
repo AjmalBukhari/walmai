@@ -234,6 +234,87 @@ def wav_bytes(audio: np.ndarray, sr: int, fmt: str = "WAV", subtype: str | None 
     return out.getvalue()
 
 
+# ---------------------------------------------------------------------------
+# Streaming (spec 003, Phase 2 — low latency)
+# ---------------------------------------------------------------------------
+
+
+async def synth_edge_stream(text: str, voice: str | None = None):
+    """Async generator: MP3 chunks as soon as Edge synthesizes them.
+
+    First audio arrives with Edge's first chunk (~100-300 ms), not after the
+    whole utterance — the low-latency TTS path. No WalmAI FX here (filters
+    need the full signal); POST /speak remains the FX path.
+    """
+    import edge_tts
+
+    cfg = _voice_cfg()
+    voice = voice or _env_voice or cfg.tts_voice
+    pitch = _env_pitch or cfg.pitch
+    rate = _env_rate or cfg.rate
+
+    async for chunk in edge_tts.Communicate(
+        text, voice, rate=rate, pitch=pitch
+    ).stream():
+        if chunk["type"] == "audio" and chunk.get("data"):
+            yield chunk["data"]
+
+
+async def synth_voicestudio_stream(text: str, voice: str | None = None):
+    """Async generator: WAV body chunks as the VoiceStudio service streams them.
+
+    The service keeps its models warm, so chunks start flowing quickly; the
+    client concatenates the binary frames into one playable WAV.
+    """
+    import httpx
+
+    url = voicestudio_url()
+    payload: dict = {"model": "tts-1", "input": text, "response_format": "wav"}
+    v = voice or _env_voice
+    payload["voice"] = "alloy" if not v or "@" in v or v.count("-") >= 2 else v
+    timeout = httpx.Timeout(120.0, connect=5.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream("POST", f"{url}/v1/audio/speech", json=payload) as resp:
+            resp.raise_for_status()
+            async for chunk in resp.aiter_bytes(65536):
+                if chunk:
+                    yield chunk
+
+
+async def synth_stream(text: str, voice: str | None = None):
+    """Async generator with the same backend routing as ``synth()``.
+
+    Yields raw container bytes (MP3 chunks for Edge, WAV chunks for
+    VoiceStudio/auto); the meta frame on the WS route tells the client which.
+    """
+    backend = tts_backend_name()
+    if backend in ("voicestudio", "auto"):
+        try:
+            async for chunk in synth_voicestudio_stream(text, voice):
+                yield chunk
+            return
+        except Exception:  # noqa: BLE001 — fall through to Edge
+            pass
+    async for chunk in synth_edge_stream(text, voice):
+        yield chunk
+
+
+def stream_mime(backend: str) -> str:
+    """Content type of the streaming chunks for a TTS backend."""
+    return "audio/wav" if backend == "voicestudio" else "audio/mpeg"
+
+
+def prewarm() -> None:
+    """Warm the STT model at server start so the first utterance is instant.
+
+    Best-effort: failures are silent (the model also loads lazily on demand).
+    """
+    try:
+        get_stt()
+    except Exception:  # noqa: BLE001 — prewarm never fatal
+        pass
+
+
 def speak(text: str, blocking: bool = True) -> None:
     """Say *text* out loud (WalmAI voice)."""
     from walmai import branding, orb_state
