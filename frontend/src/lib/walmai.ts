@@ -19,6 +19,15 @@ export interface WalmAIBranding extends Record<string, unknown> {
 
 const WALMAI_BASE = ''; // same-origin via the Vite proxy (/v1/*)
 
+/** The AI's name as the user chose it (falls back before branding loads). */
+export function aiName(): string {
+  try {
+    return localStorage.getItem('walmai-name') || 'WalmAI';
+  } catch {
+    return 'WalmAI';
+  }
+}
+
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${WALMAI_BASE}${url}`, {
     headers: { 'Content-Type': 'application/json' },

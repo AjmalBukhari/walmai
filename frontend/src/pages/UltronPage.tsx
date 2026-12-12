@@ -3,6 +3,7 @@ import type React from 'react';
 import { useNavigate } from 'react-router';
 import { History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
+import { aiName } from '../lib/walmai';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 
 /**
@@ -116,14 +117,7 @@ function systemPrompt(s: Settings): string {
   );
 }
 
-/** The user-chosen AI name (set by the WalmAI first-run flow). */
-export function aiName(): string {
-  try {
-    return localStorage.getItem('walmai-name') || 'WalmAI';
-  } catch {
-    return 'WalmAI';
-  }
-}
+// aiName comes from ../lib/walmai (single source: the WalmAI branding layer).
 
 function cleanForSpeech(text: string, creator = ''): string {
   const by = creator ? `created by ${creator}` : 'created by my creator';
@@ -986,7 +980,7 @@ export function UltronPage() {
             {log.length === 0 && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
             {log.map((l, i) => (
               <p key={i} className={`jv-line jv-${l.role}`}>
-                <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
+                <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? aiName() : 'System'}</b>
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
               </p>
             ))}
@@ -1026,7 +1020,7 @@ export function UltronPage() {
             <dt>Ears</dt>
             <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
             <dt>Voice</dt>
-            <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
+            <dd>{settings.engine === 'ultron' ? aiName() : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
             <dt>Wake word</dt>
             <dd>{settings.wakeWord ? 'First question only' : 'Off'}</dd>
           </dl>

@@ -1,89 +1,107 @@
 # WalmAI Architecture
 
+**Formula:** OpenJarvis brain + OpenUltron voice/interface features, one name
+setup flow, two sellable editions (Desktop app, Mobile APK), low-latency voice.
+
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │  User surfaces                                                  │
-│  • CLI (walmai / walmai chat / walmai voice)                    │
-│  • Desktop shell (tray + floating orb, pythonw)                  │
-│  • HUD frontend (React PWA — desktop browser + mobile install)    │
-└───────────────┬─────────────────────────────────────────────────┘
-                │ HTTP (/v1/*)
+│  • CLI (walmai chat/voice/serve/doctor/lan/voice-backend)        │
+│  • Desktop edition: native window (pywebview/WebView2) + tray      │
+│    + Ultron orb overlay (churning mesh, state-reactive)            │
+│  • Mobile edition: Capacitor APK (same frontend codebase)          │
+│  Interface = OpenUltron-style UI (frontend/: React 19 + Vite +     │
+│  Tailwind 4 + shadcn; zinc/slate + cyan; Chakra Petch)             │
+└───────────────┬─────────────────────────────────────────────────────┘
+                │ HTTP (/v1/*) — same contract for both editions
                 ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  WalmAI API server  (serve_cmd.py → uvicorn)                   │
+│  WalmAI API server  (serve_cmd.py → uvicorn, auto-port)          │
 │                                                                  │
-│  ┌────────────────────────┐   ┌──────────────────────────────┐  │
-│  │ OpenJarvis create_app │   │ walmai router                │  │
-│  │ (brain, as dependency)│   │ /v1/walmai/name  (GET/POST)  │  │
-│  │ • /v1/chat/completions│   │ /v1/walmai/branding (GET)    │  │
-│  │ • engines: llamacpp,  │   │ /v1/walmai/speak   (POST→WAV)│  │
-│  │   ollama, vllm, cloud │   │ /v1/walmai/info    (GET)     │  │
-│  │ • memory, agents,     │   │ /v1/walmai/wake/status (GET)  │  │
-│  │   tools, telemetry    │   └──────────────────────────────┘  │
-│  └────────────────────────┘                                      │
-└───────────────┬─────────────────────────────────────────────────┘
+│  ┌────────────────────────┐  ┌─────────────────────────────────┐ │
+│  │ OpenJarvis create_app │  │ walmai router /v1/walmai/*      │ │
+│  │ (brain, path dep)     │  │ name, branding, speak, stt,      │ │
+│  │ chat, models, memory, │  │ info, wake/status, state (orb)    │ │
+│  │ agents, tools, telemetry│ └─────────────────────────────────┘ │
+│  └────────────────────────┘  ┌─────────────────────────────────┐ │
+│                             │ ultron_mount (feature parity)    │ │
+│                             │ managed-agents, templates,        │ │
+│                             │ approvals, connectors, research,  │ │
+│                             │ savings, speech, traces — all      │ │
+│                             │ optional, guarded, sys.path import │ │
+│                             └─────────────────────────────────┘ │
+└───────────────┬─────────────────────────────────────────────────────┘
                 │
-   ┌────────────┼──────────────┬──────────────────┐
-   ▼            ▼              ▼                  ▼
-config.py   branding.py    voice.py         services.py
-~/.walmai/  name → every   TTS: edge-tts +  tray/orb
-config.toml user string     scipy FX; SAPI   supervision,
-(atomic      templates       offline fallback;  autostart
- save)       {name}/{Name}/  STT: faster-whisper
-            {NAME}           wake: openwakeword
-                            (optional extra)
+   ┌────────────┼──────────────┬──────────────────┬────────────────┐
+   ▼            ▼              ▼                  ▼                ▼
+config.py   branding.py    voice.py           services.py      orb_state.py
+~/.walmai/  name → every   TTS: edge-tts |   tray/orb/auto-   file bridge:
+config.toml user string     voicestudio |     start, port       server → orb
+(atomic      templates       SAPI fallback;    supervision       (thinking/
+save)        {name}/{Name}/  STT: faster-     (never kills       speaking/
+            {NAME}           whisper | voice   8000/8001)        hearing)
+                            studio; wake-word
+                            (openwakeword extra)
 ```
 
-## Design rules
+## Design rules (constitution: `.specify/memory/constitution.md`)
 
-1. **Integration over duplication.** WalmAI depends on OpenJarvis via a uv path
-   source (`{ path = "../OpenJarvis" }`). The brain (engines, memory, agents,
-   tools, telemetry) is *not* copied — only composed. The voice layer follows
-   OpenUltron's patterns (edge-tts + metallic FX, tray + orb shell).
+1. **Integration over duplication.** OpenJarvis = uv path dependency (brain:
+   engines, memory, agents, tools, telemetry). OpenUltron = runtime `sys.path`
+   integration for its *extended* routes (its distribution name collides with
+   OpenJarvis, so pip cannot install both; `ultron_mount.py` imports its
+   routers as a library, every group guarded). No code copied.
 
 2. **One source of truth for the name.** `branding.py` owns every user-facing
-   string. Templates use `{name}` / `{Name}` / `{NAME}` placeholders. Nothing
-   else hardcodes "WalmAI" — the default is only the *fallback* until the
-   first-run setup stores a real name in `~/.walmai/config.toml`.
+   string; the UI pulls it from `/v1/walmai/branding` (`lib/walmai.ts`,
+   NameSetupGate). Nothing in the shipped UI hardcodes the assistant name.
 
-3. **First-run flow.** `branding.is_setup()` is false until a name is stored.
-   Every entry point (CLI, desktop, server) checks this and runs
-   `namesetup.run_setup_cli()` or accepts `WALMAI_AI_NAME` from the environment.
+3. **Two editions, one contract.** Desktop (pywebview) and Mobile (Capacitor
+   APK) consume the same `/v1` + `/v1/walmai/*` API from the same `frontend/`
+   codebase. Mobile reaches the PC via a user-set base URL (Connect screen).
 
-4. **Persona injection.** `serve_cmd.py` overwrites
-   `oj_config.agent.default_system_prompt` with
-   `branding.persona_system_prompt()` so every chat completion carries the
-   user-chosen identity — the model *becomes* the name, not just labels itself.
+4. **VoiceStudio stays behind a boundary.** AGPL-3.0 app code + CC-BY-NC
+   default weights: WalmAI calls it strictly as an external HTTP service
+   (`voice.tts_backend/stt_backend`, default edge/faster-whisper). Never
+   imported, never bundled. Sellable-weight decisions tracked in spec 003.
 
-5. **Ports are hints.** Every component auto-picks a free port when the default
-   is occupied (WalmAI state lives in `~/.walmai/server.json`, never fights
-   OpenJarvis/OpenUltron's `~/.openjarvis/server.pid`).
+5. **Low latency is a feature.** Streaming chat (SSE), STT in threadpool
+   (never blocks the loop), warm models, VoiceStudio WS streaming planned
+   (spec 003 Phase 2). Budgets are measured, recorded in specs.
 
-6. **Local-first.** Default bind is 127.0.0.1. STT runs locally
-   (faster-whisper). Cloud engines are opt-in through OpenJarvis config.
+6. **Local-first.** Default bind 127.0.0.1; `walmai lan on` exposes to the
+   phone with a printed security note. Analytics neutralized in the shipped
+   frontend build. Cloud engines are opt-in via OpenJarvis config.
+
+7. **Ports are hints.** Auto-pick free ports; WalmAI state lives in
+   `~/.walmai/server.json` and never fights OpenJarvis/OpenUltron's
+   `~/.openjarvis/server.pid`. Ports 8000/8001 on a dev box may belong to
+   other apps — WalmAI adapts, never kills.
 
 ## Data flow: a chat turn
 
-1. User types/speaks → HUD/CLI → `POST /v1/chat/completions`.
-2. OpenJarvis routes inject memory context, ensure an identity system prompt
-   (WalmAI persona already folded into `default_system_prompt`).
-3. Engine (llama.cpp → 127.0.0.1:8080 by default) generates the reply.
-4. Response streams back; optional `POST /v1/walmai/speak` renders the reply
-   as WAV (edge-tts + FX) for voice playback.
+1. User types/speaks → UI (Ultron-style sidebar chat) → `POST /v1/chat/completions` (SSE).
+2. OpenJarvis routes inject memory/tools; WalmAI persona is folded into
+   `default_system_prompt` at server start, so every reply carries the name.
+3. Engine (llama.cpp / Ollama / vLLM / cloud per OpenJarvis config) generates.
+4. Voice loop: mic audio → `POST /v1/walmai/stt` (faster-whisper, threadpool)
+   → transcript → chat → `POST /v1/walmai/speak` → WAV playback.
+   Orb state follows via `orb_state.json` (thinking → speaking → idle).
 
 ## Naming lifecycle
 
 | Stage | Who | What |
 |---|---|---|
-| First run | `namesetup.run_setup_cli` | asks "Apne AI ka naam kya rakhein?" |
-| Store | `config.set_ai_name` | writes `~/.walmai/config.toml`, sets `name_locked` |
-| Apply | `branding.apply/ui_strings` | replaces in every string at render time |
-| Rename | `walmai name "X"` / tray menu | same path, anytime |
+| First run | NameSetupGate (UI) / `namesetup.run_setup_cli` | asks for the AI's name |
+| Store | `branding.set_name` → `config` | `~/.walmai/config.toml`, `name_locked` |
+| Apply | branding payload → UI title/wordmark, TTS, persona, orb label, tray | every surface |
+| Rename | `walmai name "X"` / Settings | same path, anytime |
 
-## Mobile
+## Editions & packaging
 
-The HUD is a PWA (vite-plugin-pwa): installable from the browser on Android
-(iChrome "Install app") and iOS (Safari "Add to Home Screen"). The Vite proxy
-keeps the browser same-origin, so no CORS and no absolute API URLs leak into
-the app. Native store packaging is a future step (Capacitor/Tauri-mobile wrap
-of the same `frontend/`).
+- **Desktop**: `pythonw -m walmai.desktop` → pywebview native window + tray +
+  orb; autostart via registry Run key; services supervised by `services.py`
+  (vite dev server in dev; prebuilt `frontend/dist` for shipped builds).
+- **Mobile**: Capacitor 9 packages `frontend/dist` (`frontend/android`);
+  debug APK today, signed release keystore before sale (spec 005/006).
+- The retired unslop-designed prototype lives in `app/` (reference only).
