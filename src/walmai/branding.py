@@ -23,6 +23,9 @@ from walmai.config import DEFAULT_AI_NAME
 
 _PLACEHOLDER = re.compile(r"\{(name|Name|NAME)\}")
 
+#: The neutral pre-setup name (re-exported for routes/UI).
+DEFAULT_NAME = DEFAULT_AI_NAME
+
 # ---------------------------------------------------------------------------
 # Name access
 # ---------------------------------------------------------------------------

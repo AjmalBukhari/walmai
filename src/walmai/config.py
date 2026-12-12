@@ -52,7 +52,8 @@ class VoiceConfig:
 
     tts_voice: str = "en-US-ChristopherNeural"  # deep neural voice (Edge TTS)
     pitch: str = "-12Hz"
-    rate: str = "-6%"
+    rate: str = "-6%"  # speech speed (identity: "speed")
+    language: str = ""  # preferred speech language (identity: "language"); "" = auto
     fx: float = 1.0  # 0 = clean, 1 = default metallic, 2 = heavy
     stt_model: str = "base"  # faster-whisper model name/size
     tts_backend: str = "edge"  # "edge" | "voicestudio" | "auto"
@@ -79,6 +80,7 @@ class ServerConfig:
 class WalmAIConfig:
     ai_name: str | None = None  # None => first-run setup required
     name_locked: bool = False  # user confirmed the name on purpose
+    theme: str = "dark"  # identity: "dark" | "light" | "system"
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
@@ -91,12 +93,15 @@ def _default_document() -> tomlkit.TOMLDocument:
     walmai.add(tomlkit.comment("ai_name is set by the first-run name setup flow"))
     walmai.add("ai_name", tomlkit.string(""))
     walmai.add("name_locked", False)
+    walmai.add("theme", "dark")
     doc.add("walmai", walmai)
 
     voice = tomlkit.table()
     voice.add("tts_voice", "en-US-ChristopherNeural")
     voice.add("pitch", "-12Hz")
     voice.add("rate", "-6%")
+    voice.add(tomlkit.comment("preferred speech language (identity); empty = auto"))
+    voice.add("language", "")
     voice.add("fx", 1.0)
     voice.add("stt_model", "base")
     voice.add(tomlkit.comment("TTS engine: edge (online neural) | voicestudio (local service) | auto"))
@@ -137,11 +142,15 @@ def load_config() -> WalmAIConfig:
         walmai_tbl = raw.get("walmai", None)
         ai_name = None
         name_locked = False
+        theme = "dark"
         if walmai_tbl is not None:
             value = walmai_tbl.get("ai_name", "")
             if isinstance(value, str) and value.strip():
                 ai_name = value.strip()
             name_locked = bool(walmai_tbl.get("name_locked", False))
+            theme_value = walmai_tbl.get("theme", "dark")
+            if isinstance(theme_value, str) and theme_value in ("dark", "light", "system"):
+                theme = theme_value
 
         voice_tbl = raw.get("voice", None)
         voice = VoiceConfig()
@@ -150,6 +159,7 @@ def load_config() -> WalmAIConfig:
                 tts_voice=str(voice_tbl.get("tts_voice", voice.tts_voice)),
                 pitch=str(voice_tbl.get("pitch", voice.pitch)),
                 rate=str(voice_tbl.get("rate", voice.rate)),
+                language=str(voice_tbl.get("language", voice.language)),
                 fx=float(voice_tbl.get("fx", voice.fx)),
                 stt_model=str(voice_tbl.get("stt_model", voice.stt_model)),
                 tts_backend=str(voice_tbl.get("tts_backend", voice.tts_backend)),
@@ -175,7 +185,7 @@ def load_config() -> WalmAIConfig:
             )
 
         return WalmAIConfig(
-            ai_name=ai_name, name_locked=name_locked,
+            ai_name=ai_name, name_locked=name_locked, theme=theme,
             voice=voice, desktop=desktop, server=server,
         )
 
@@ -198,6 +208,7 @@ def save_config(cfg: WalmAIConfig) -> None:
         walmai_tbl = doc["walmai"]
         walmai_tbl["ai_name"] = cfg.ai_name or ""
         walmai_tbl["name_locked"] = cfg.name_locked
+        walmai_tbl["theme"] = cfg.theme if cfg.theme in ("dark", "light", "system") else "dark"
 
         if "voice" not in doc:
             doc.add("voice", tomlkit.table())
@@ -205,6 +216,7 @@ def save_config(cfg: WalmAIConfig) -> None:
         voice_tbl["tts_voice"] = cfg.voice.tts_voice
         voice_tbl["pitch"] = cfg.voice.pitch
         voice_tbl["rate"] = cfg.voice.rate
+        voice_tbl["language"] = cfg.voice.language
         voice_tbl["fx"] = cfg.voice.fx
         voice_tbl["stt_model"] = cfg.voice.stt_model
         voice_tbl["tts_backend"] = cfg.voice.tts_backend

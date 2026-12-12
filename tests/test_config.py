@@ -36,3 +36,23 @@ def test_server_settings_roundtrip():
     again = config.load_config()
     assert again.server.port == 8123
     assert again.server.hud_port == 5199
+
+
+def test_identity_fields_roundtrip():
+    cfg = config.load_config()
+    cfg.theme = "light"
+    cfg.voice.language = "hi-IN"
+    config.save_config(cfg)
+    again = config.load_config()
+    assert again.theme == "light"
+    assert again.voice.language == "hi-IN"
+
+
+def test_invalid_theme_falls_back_to_dark():
+    # Hand-corrupt the config with a bogus theme; load must not crash.
+    config.load_config()  # create defaults
+    p = config.config_path()
+    text = p.read_text(encoding="utf-8").replace('theme = "dark"', 'theme = "neon"')
+    p.write_text(text, encoding="utf-8")
+    cfg = config.load_config()
+    assert cfg.theme == "dark"

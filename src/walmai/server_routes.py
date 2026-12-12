@@ -5,6 +5,7 @@ Endpoints (all under ``/v1/walmai``):
 * ``GET  /name``      — current AI name + setup state
 * ``POST /name``      — set/rename the AI (the WalmAI flow)
 * ``GET  /branding``  — every user-facing string with the name applied
+* ``GET/POST /identity`` — centralized AssistantIdentity (name, voice, language, speed, theme)
 * ``POST /speak``      — text -> WAV (WalmAI voice, with metallic FX)
 * ``POST /stt``        — uploaded audio -> transcript (faster-whisper)
 * ``GET/POST /state``  — orb state bridge (voice-loop states)
@@ -64,6 +65,82 @@ def set_name(body: NameBody) -> JSONResponse:
 @router.get("/branding")
 def get_branding() -> JSONResponse:
     return JSONResponse(branding.branding_payload())
+
+
+class IdentityBody(BaseModel):
+    """Partial AssistantIdentity update — every field optional."""
+
+    name: str | None = Field(default=None, max_length=64)
+    voice_id: str | None = Field(default=None, max_length=128)
+    language: str | None = Field(default=None, max_length=32)
+    speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    theme: str | None = Field(default=None, max_length=16)
+
+
+def _speed_to_rate(speed: float) -> str:
+    """Map a 0.5–2.0 speed multiplier to the config rate string ("-6%")."""
+    pct = round((speed - 1.0) * 100)
+    return f"{pct:+d}%"
+
+
+def _rate_to_speed(rate: str) -> float:
+    """Parse a rate string like "-6%" or "+10%" back to a multiplier."""
+    try:
+        return max(0.5, min(2.0, 1.0 + float(str(rate).replace("%", "").strip()) / 100.0))
+    except (ValueError, TypeError):
+        return 1.0
+
+
+@router.get("/identity")
+def get_identity() -> JSONResponse:
+    """The centralized AssistantIdentity: name, voice, language, speed, theme."""
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    return JSONResponse(
+        {
+            "name": branding.get_name(),
+            "name_is_default": branding.get_name() == branding.DEFAULT_NAME,
+            "is_setup": branding.is_setup(),
+            "voice": cfg.voice.tts_voice,
+            "language": cfg.voice.language,
+            "speed": _rate_to_speed(cfg.voice.rate),
+            "theme": cfg.theme,
+        }
+    )
+
+
+@router.post("/identity")
+def post_identity(body: IdentityBody) -> JSONResponse:
+    """Persist whatever slice of the identity the client sends (onboarding, settings)."""
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    changed = False
+    if body.name is not None and body.name.strip():
+        try:
+            cleaned = branding.validate_name(body.name)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if cleaned != cfg.ai_name:
+            cfg.ai_name = cleaned
+            cfg.name_locked = True
+            changed = True
+    if body.voice_id is not None and body.voice_id.strip():
+        cfg.voice.tts_voice = body.voice_id.strip()
+        changed = True
+    if body.language is not None:
+        cfg.voice.language = body.language.strip()
+        changed = True
+    if body.speed is not None:
+        cfg.voice.rate = _speed_to_rate(body.speed)
+        changed = True
+    if body.theme is not None and body.theme in ("dark", "light", "system"):
+        cfg.theme = body.theme
+        changed = True
+    if changed:
+        wconfig.save_config(cfg)
+    return get_identity()
 
 
 @router.post("/speak")
