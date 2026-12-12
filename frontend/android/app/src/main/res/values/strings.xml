@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">WalmAI</string>
+    <string name="title_activity_main">WalmAI</string>
+    <string name="package_name">com.walmai.app</string>
+    <string name="custom_url_scheme">com.walmai.app</string>
+</resources>

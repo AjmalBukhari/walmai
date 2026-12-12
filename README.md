@@ -6,7 +6,7 @@ WalmAI do amazing projects ka combination hai:
 
 - **[OpenJarvis](https://github.com/open-jarvis/OpenJarvis)** (Stanford) — local-first AI framework: inference engines, agents, memory, tools, skills, telemetry, evals. WalmAI isay **brain** ke tor par use karta hai (path dependency, code duplicate nahi hota).
 - **[OpenUltron](https://github.com/codeWithNitish01/OpenUltron)** — voice assistant pattern: wake word, speech-to-text, deep metallic TTS, floating orb + tray desktop shell.
-- **WalmAI khud** — dono ko joorning layer: **first-run naam setup flow**, branding engine (naam har jagah replace hota hai), desktop app, mobile PWA app, aur ek single CLI.
+- **WalmAI khud** — dono ko joorning layer: **first-run naam setup flow**, branding engine (naam har jagah replace hota hai), **do editions — Desktop app (native window + tray + orb) aur Mobile APK (Capacitor)** — aur ek single CLI. Interface jaan-boojh kar **OpenUltron-style** hai (zinc/slate + cyan, Chakra Petch, sidebar layout, command palette).
 
 ---
 
@@ -20,8 +20,8 @@ Aapne jawab diya (jaise **"Jarivs"**) — bas, ab **har jagah sirf wahi naam cha
 
 | Jagah | Naam kaise pohanchta hai |
 |---|---|
-| App title + wordmark | `/v1/walmai/name` → `document.title`, Fraunces serif wordmark |
-| Setup screen | NameSetup (first-run, unslop-designed) |
+| App title + wordmark | `/v1/walmai/name` → `document.title`, UI headers |
+| Setup screen | NameSetupGate (first-run, Ultron-style) |
 | Voice/TTS greetings | `voice.synth()` + `branding.tts_line()` |
 | Chat persona (system prompt) | `branding.persona_system_prompt()` → `agent.default_system_prompt` |
 | Overlay circle label | `orb_widget.py` (Ultron wala churning-web orb) |
@@ -29,19 +29,20 @@ Aapne jawab diya (jaise **"Jarivs"**) — bas, ab **har jagah sirf wahi naam cha
 
 Naam kabhi bhi badla ja sakta hai: `walmai name "Friday"` (ya Settings screen se)
 
-## 🎨 UI/UX — unslop se designed
+## 🎨 UI/UX — interface sirf OpenUltron jaisa
 
-Interface **[unslop](https://github.com/heydamir/unslop)** skill (Damir Sokolovsky,
-CC BY 4.0) ke methodology se design hua hai — jaan-boojh kar Jarvis/Ultron se
-**complete different**:
+Decision (v0.2): WalmAI ka interface **OpenUltron frontend hi hai** — `frontend/`
+(React 19 + Vite + Tailwind 4 + shadcn):
 
-- **Direction:** calm, exact, a little warm — world: night desk, lamp light on ink
-- **Warm ink ramp** (cool black + neon red nahi), **ek accent (ember)**, rarely
-- 4px grid, hairline borders, surface steps — depth shadows se nahi aati
-- Fraunces (display serif) wordmark/headings + Public Sans (UI), tabular numbers
-- **Signature:** live status dot (idle/listening/thinking/speaking) — ek jagah, ek matlab
-- **Moment:** Ultron ka churning-web orb — screen ka akeli rich cheez
-- Koi glow, gradient text, emoji labels, uppercase-tracked copy, ya looping pulse nahi
+- Zinc/slate neutrals + cyan accent; light/dark dono (system pref follow)
+- Chakra Petch display font, sidebar layout, command palette (Ctrl+K)
+- Pages: Chat, Dashboard, Settings, GetStarted, Agents, DataSources, Logs, UltronPage (orb)
+- WalmAI layer sirf seam par: `NameSetupGate` (first-run naam), `lib/walmai.ts`
+  (branding → title/wordmark), analytics neutralized (local-first)
+- Desktop overlay orb = OpenUltron ka churning-web mesh (`src/walmai/orb_widget.py`)
+
+Purana unslop-designed prototype `app/` mein hai — retired reference ke tor
+par, ship nahi hota. Methodology notes: `specs/002-ui-ultron-interface/spec.md`.
 
 ---
 
@@ -89,19 +90,20 @@ cd frontend; npm install --engine-strict=false; cd ..
 
 ## 📱 Mobile App (APK — web app nahi)
 
-Mobile app **Capacitor** se native APK banata hai — same `app/` frontend, WebView
-shell ke andar. Toolchain (ek baar, ~1.5GB): JDK 21 + Android SDK
-`scripts/toolchain.ps1` install karta hai (`%LOCALAPPDATA%\walmai-toolchain`).
+Mobile edition **Capacitor** se native APK banata hai — same `frontend/` UI
+(Ultron-style interface), WebView shell ke andar. Toolchain (ek baar, ~1.5GB):
+JDK 21 + Android SDK `scripts/toolchain.ps1` install karta hai
+(`%LOCALAPPDATA%\walmai-toolchain`).
 
 ### APK build
 
 ```powershell
-cd app
-npm install
+cd frontend
+npm install --engine-strict=false
 npx vite build
 npx cap sync android
 cd android; .\gradlew.bat assembleDebug
-# APK: app\android\app\build\outputs\apk\debug\app-debug.apk
+# APK: frontend\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
 Phone par install karein (sideload), phir:

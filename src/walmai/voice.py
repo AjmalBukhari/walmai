@@ -2,13 +2,20 @@
 
 * **TTS out**: Edge neural voice (deep, metallic FX via numpy/scipy filters —
   comb resonance + layered late voice + low-pass + ring mod). Fully offline
-  fallback to Windows SAPI when Edge/network is unavailable.
-* **STT in**: faster-whisper (local, offline).
+  fallback to Windows SAPI when Edge/network is unavailable. Optional local
+  engine: **VoiceStudio** backend (external service on 127.0.0.1:3900,
+  OpenAI-compatible `/v1/audio/speech`) — see specs/003-voice-pipeline.
+* **STT in**: faster-whisper (local, offline). Optional: VoiceStudio
+  `/v1/audio/transcriptions` (streaming/partial support lives on their WS).
 * **Wake word**: openwakeword when installed (``pip install walmai[wakeword]``);
   otherwise a push-to-talk / Enter-key loop.
 
 Tuning lives in ``~/.walmai/config.toml`` ([voice]) or the environment
-(``WALMAI_VOICE``, ``WALMAI_PITCH``, ``WALMAI_RATE``, ``WALMAI_FX``).
+(``WALMAI_VOICE``, ``WALMAI_PITCH``, ``WALMAI_RATE``, ``WALMAI_FX``,
+``WALMAI_TTS_BACKEND``, ``WALMAI_STT_BACKEND``, ``WALMAI_VS_URL``).
+
+VoiceStudio is consumed strictly as a separate process behind HTTP — WalmAI
+never imports its code (AGPL boundary, ATTRIBUTION.md).
 """
 
 from __future__ import annotations
@@ -28,6 +35,23 @@ _env_fx = os.environ.get("WALMAI_FX")
 
 def _voice_cfg():
     return _config.load_config().voice
+
+
+def tts_backend_name() -> str:
+    """Effective TTS backend: edge | voicestudio | auto.
+
+    Env wins over config, read live (tests/user flips must not need reimport).
+    """
+    return (os.environ.get("WALMAI_TTS_BACKEND") or _voice_cfg().tts_backend or "edge").strip().lower()
+
+
+def stt_backend_name() -> str:
+    """Effective STT backend: faster-whisper | voicestudio (env wins, live)."""
+    return (os.environ.get("WALMAI_STT_BACKEND") or _voice_cfg().stt_backend or "faster-whisper").strip().lower()
+
+
+def voicestudio_url() -> str:
+    return (os.environ.get("WALMAI_VS_URL") or _voice_cfg().voicestudio_url or "http://127.0.0.1:3900").rstrip("/")
 
 
 def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
@@ -62,12 +86,31 @@ def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
 def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with WalmAI FX, sample rate).
 
-    Uses Edge TTS (needs internet). Falls back to Windows SAPI offline voice.
+    Backend routing (config ``voice.tts_backend``):
+    * ``edge``        — Edge neural (needs internet) → Windows SAPI fallback
+    * ``voicestudio`` — local VoiceStudio service → edge → SAPI fallback
+    * ``auto``        — VoiceStudio when reachable, else edge → SAPI
     """
+    backend = tts_backend_name()
+    chain: list = []
+    if backend == "voicestudio":
+        chain = [_synth_voicestudio, _synth_edge]
+    elif backend == "auto":
+        chain = [_synth_voicestudio, _synth_edge]
+    else:
+        chain = [_synth_edge]
+    last_exc: Exception | None = None
+    for step in chain:
+        try:
+            return step(text, voice)
+        except Exception as exc:  # noqa: BLE001 — fall through to next engine
+            last_exc = exc
     try:
-        return _synth_edge(text, voice)
-    except Exception:
         return _synth_sapi(text)
+    except Exception:
+        if last_exc is not None:
+            raise last_exc
+        raise
 
 
 def _synth_edge(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
@@ -92,6 +135,62 @@ def _synth_edge(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
 
     data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
     return fx(data, sr), sr
+
+
+def _synth_voicestudio(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+    """Text -> audio via an external VoiceStudio service (OpenAI-compatible).
+
+    POST {voicestudio_url}/v1/audio/speech — the service keeps its models
+    warm, which is the low-latency path (spec 003). WalmAI applies its own
+    metallic FX on top unless ``voice.fx = 0``.
+    """
+    import soundfile as sf
+
+    import httpx
+
+    url = voicestudio_url()
+    payload: dict = {"model": "tts-1", "input": text, "response_format": "wav"}
+    v = voice or _env_voice
+    cfg = _voice_cfg()
+    # Edge-style voice ids are meaningless to VoiceStudio; send an alias and
+    # let the service map it to its active engine's default voice.
+    payload["voice"] = "alloy" if not v or "@" in v or v.count("-") >= 2 else v
+    with httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
+        resp = client.post(f"{url}/v1/audio/speech", json=payload)
+        resp.raise_for_status()
+        data = resp.content
+    audio, sr = sf.read(io.BytesIO(data), dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    return fx(audio, sr, cfg.fx if _env_fx is None else None), sr
+
+
+def voicestudio_status() -> dict:
+    """Probe the VoiceStudio service: reachable? which engines are active?"""
+    import httpx
+
+    url = voicestudio_url()
+    try:
+        with httpx.Client(timeout=httpx.Timeout(5.0, connect=2.0)) as client:
+            resp = client.get(f"{url}/engines")
+            resp.raise_for_status()
+            j = resp.json()
+        tts = j.get("tts", {}) or {}
+        asr = j.get("asr", {}) or {}
+        return {
+            "reachable": True,
+            "url": url,
+            "tts_active": tts.get("active"),
+            "asr_active": asr.get("active"),
+            "tts_backends_available": [
+                b.get("id") for b in (tts.get("backends") or []) if b.get("available")
+            ],
+            "asr_backends_available": [
+                b.get("id") for b in (asr.get("backends") or []) if b.get("available")
+            ],
+        }
+    except Exception as exc:  # noqa: BLE001 — doctor surface, never fatal
+        return {"reachable": False, "url": url, "error": str(exc)}
 
 
 def _synth_sapi(text: str) -> tuple[np.ndarray, int]:
@@ -186,12 +285,33 @@ def get_stt(model_size: str | None = None):
 
 
 def transcribe(audio: np.ndarray, sr: int, language: str | None = None) -> str:
-    """Run STT over float32 mono audio."""
+    """Run STT over float32 mono audio (backend per ``voice.stt_backend``)."""
+    if stt_backend_name() == "voicestudio":
+        try:
+            return _transcribe_voicestudio(audio, sr, language)
+        except Exception:  # noqa: BLE001 — local whisper is the safety net
+            pass
     model = get_stt()
     segments, _info = model.transcribe(
         audio, language=language, vad_filter=True
     )
     return " ".join(seg.text.strip() for seg in segments).strip()
+
+
+def _transcribe_voicestudio(audio: np.ndarray, sr: int, language: str | None) -> str:
+    """STT via the external VoiceStudio service (OpenAI-compatible multipart)."""
+    import httpx
+
+    data = wav_bytes(audio, sr)
+    files = {"file": ("audio.wav", data, "audio/wav")}
+    payload = {"model": "whisper-1"}
+    if language:
+        payload["language"] = language
+    url = voicestudio_url()
+    with httpx.Client(timeout=httpx.Timeout(300.0, connect=5.0)) as client:
+        resp = client.post(f"{url}/v1/audio/transcriptions", data=payload, files=files)
+        resp.raise_for_status()
+        return str(resp.json().get("text", "")).strip()
 
 
 def record_until_silence(

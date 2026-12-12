@@ -295,6 +295,39 @@ def build_cli():
         """Voice chat: bolein, jawab sunen."""
         _voice_chat(_console())
 
+    @cli.command("voice-backend")
+    @click.argument("tts", required=False)
+    @click.option("--stt", "stt_backend", default=None)
+    def voice_backend(tts, stt_backend):
+        """Voice engine backend set karein: walmai voice-backend voicestudio|edge|auto --stt faster-whisper|voicestudio."""
+        from walmai.config import load_config, save_config
+
+        cfg = load_config()
+        if tts:
+            b = tts.strip().lower()
+            if b not in ("edge", "voicestudio", "auto"):
+                raise click.BadParameter("TTS backend: edge | voicestudio | auto")
+            cfg.voice.tts_backend = b
+        if stt_backend:
+            s = stt_backend.strip().lower()
+            if s not in ("faster-whisper", "voicestudio"):
+                raise click.BadParameter("STT backend: faster-whisper | voicestudio")
+            cfg.voice.stt_backend = s
+        save_config(cfg)
+        console = _console()
+        console.print(f"TTS backend: [cyan]{cfg.voice.tts_backend}[/cyan] · STT backend: [cyan]{cfg.voice.stt_backend}[/cyan]")
+        if cfg.voice.tts_backend in ("voicestudio", "auto") or cfg.voice.stt_backend == "voicestudio":
+            from walmai import voice as voice_mod
+
+            vs = voice_mod.voicestudio_status()
+            if vs.get("reachable"):
+                console.print(
+                    f"[green]✓ VoiceStudio reachable[/green] ({vs['url']}) — "
+                    f"TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}"
+                )
+            else:
+                console.print("[yellow]VoiceStudio reachable nahi — built-in engines fallback use honge[/yellow]")
+
     @cli.command()
     @click.option("--port", default=None, type=int)
     def serve(port):
@@ -376,9 +409,17 @@ def build_cli():
         try:
             import edge_tts  # noqa: F401
 
-            rows.append(("TTS", "edge-tts (neural) + SAPI fallback"))
+            rows.append(("TTS (edge)", "[green]edge-tts available[/green]" if True else ""))
         except ImportError:
-            rows.append(("TTS", "[yellow]edge-tts missing[/yellow]"))
+            rows.append(("TTS (edge)", "[yellow]edge-tts missing[/yellow]"))
+        rows.append(("TTS backend", voice_mod.tts_backend_name()))
+        rows.append(("STT backend", voice_mod.stt_backend_name()))
+        if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
+            vs = voice_mod.voicestudio_status()
+            if vs.get("reachable"):
+                rows.append(("VoiceStudio", f"[green]reachable[/green] {vs['url']} — TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}"))
+            else:
+                rows.append(("VoiceStudio", f"[yellow]not reachable[/yellow] ({vs.get('url')}) — built-in engines use ho rahe hain"))
         # frontend
         from walmai import services
 

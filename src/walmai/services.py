@@ -14,7 +14,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # .../walmai
-FRONTEND = ROOT / "app"  # the unslop-designed WalmAI app (Vite + React)
+# The WalmAI interface IS the OpenUltron-style UI (React 19 + Vite + Tailwind 4,
+# zinc/slate + cyan, Chakra Petch). Lives in frontend/ — see
+# specs/002-ui-ultron-interface. (app/ is the retired unslop prototype.)
+FRONTEND = ROOT / "frontend"
 NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 

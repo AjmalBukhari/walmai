@@ -78,6 +78,7 @@ def speak(body: SpeakBody) -> Response:
 def info() -> JSONResponse:
     from walmai import config as wconfig
 
+    vc = wconfig.load_config().voice
     return JSONResponse(
         {
             "app": "walmai",
@@ -86,7 +87,9 @@ def info() -> JSONResponse:
             "is_setup": branding.is_setup(),
             "wake_word": voice.wake_word_available(),
             "wake_word_models": voice.wake_word_models(),
-            "tts_voice": wconfig.load_config().voice.tts_voice,
+            "tts_voice": vc.tts_voice,
+            "tts_backend": voice.tts_backend_name(),
+            "stt_backend": voice.stt_backend_name(),
         }
     )
 

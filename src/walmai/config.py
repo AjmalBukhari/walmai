@@ -42,13 +42,22 @@ DEFAULT_AI_NAME = "WalmAI"
 
 @dataclass
 class VoiceConfig:
-    """Text-to-speech / speech-to-text tuning."""
+    """Text-to-speech / speech-to-text tuning.
+
+    Backend routing (spec 003): WalmAI treats VoiceStudio as an *external*
+    speech service behind an HTTP boundary (AGPL-safe process separation —
+    see ATTRIBUTION.md). ``tts_backend``/``stt_backend`` select the engine;
+    ``auto`` prefers the built-in path and falls back gracefully.
+    """
 
     tts_voice: str = "en-US-ChristopherNeural"  # deep neural voice (Edge TTS)
     pitch: str = "-12Hz"
     rate: str = "-6%"
     fx: float = 1.0  # 0 = clean, 1 = default metallic, 2 = heavy
     stt_model: str = "base"  # faster-whisper model name/size
+    tts_backend: str = "edge"  # "edge" | "voicestudio" | "auto"
+    stt_backend: str = "faster-whisper"  # "faster-whisper" | "voicestudio"
+    voicestudio_url: str = "http://127.0.0.1:3900"
 
 
 @dataclass
@@ -90,6 +99,12 @@ def _default_document() -> tomlkit.TOMLDocument:
     voice.add("rate", "-6%")
     voice.add("fx", 1.0)
     voice.add("stt_model", "base")
+    voice.add(tomlkit.comment("TTS engine: edge (online neural) | voicestudio (local service) | auto"))
+    voice.add("tts_backend", "edge")
+    voice.add(tomlkit.comment("STT engine: faster-whisper (built-in, local) | voicestudio"))
+    voice.add("stt_backend", "faster-whisper")
+    voice.add(tomlkit.comment("VoiceStudio backend URL (separate process, AGPL boundary)"))
+    voice.add("voicestudio_url", "http://127.0.0.1:3900")
     doc.add("voice", voice)
 
     desktop = tomlkit.table()
@@ -137,6 +152,9 @@ def load_config() -> WalmAIConfig:
                 rate=str(voice_tbl.get("rate", voice.rate)),
                 fx=float(voice_tbl.get("fx", voice.fx)),
                 stt_model=str(voice_tbl.get("stt_model", voice.stt_model)),
+                tts_backend=str(voice_tbl.get("tts_backend", voice.tts_backend)),
+                stt_backend=str(voice_tbl.get("stt_backend", voice.stt_backend)),
+                voicestudio_url=str(voice_tbl.get("voicestudio_url", voice.voicestudio_url)),
             )
 
         desktop_tbl = raw.get("desktop", None)
@@ -189,6 +207,9 @@ def save_config(cfg: WalmAIConfig) -> None:
         voice_tbl["rate"] = cfg.voice.rate
         voice_tbl["fx"] = cfg.voice.fx
         voice_tbl["stt_model"] = cfg.voice.stt_model
+        voice_tbl["tts_backend"] = cfg.voice.tts_backend
+        voice_tbl["stt_backend"] = cfg.voice.stt_backend
+        voice_tbl["voicestudio_url"] = cfg.voice.voicestudio_url
 
         if "desktop" not in doc:
             doc.add("desktop", tomlkit.table())
