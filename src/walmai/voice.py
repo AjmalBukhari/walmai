@@ -236,12 +236,18 @@ def wav_bytes(audio: np.ndarray, sr: int, fmt: str = "WAV", subtype: str | None 
 
 def speak(text: str, blocking: bool = True) -> None:
     """Say *text* out loud (WalmAI voice)."""
-    from walmai import branding
+    from walmai import branding, orb_state
 
     text = branding.tts_line(text)
     audio, sr = synth(text)
     if blocking:
-        _play(audio, sr)
+        orb_state.set_state("speaking")
+        try:
+            _play(audio, sr)
+        finally:
+            orb_state.set_state("idle")
+    else:
+        orb_state.set_state("speaking")
 
 
 def _play(audio: np.ndarray, sr: int) -> None:
@@ -355,8 +361,15 @@ def record_until_silence(
 
 def listen_once(language: str | None = None) -> str:
     """Record one utterance from the mic and transcribe it."""
+    from walmai import orb_state
+
+    orb_state.set_state("hearing")
     audio, sr = record_until_silence()
-    return transcribe(audio, sr, language=language)
+    orb_state.set_state("thinking")
+    try:
+        return transcribe(audio, sr, language=language)
+    finally:
+        orb_state.set_state("idle")
 
 
 # ---------------------------------------------------------------------------

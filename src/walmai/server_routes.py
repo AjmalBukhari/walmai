@@ -64,14 +64,41 @@ def get_branding() -> JSONResponse:
 @router.post("/speak")
 def speak(body: SpeakBody) -> Response:
     from walmai import branding as _b
+    from walmai import orb_state
 
     text = _b.tts_line(body.text, name_it=body.name_it)
+    orb_state.set_state("speaking")
     try:
         audio, sr = voice.synth(text)
         data = voice.wav_bytes(audio, sr)
     except Exception as exc:  # voice is best-effort; never 500 the chat
+        orb_state.set_state("idle")
         return JSONResponse({"error": f"TTS failed: {exc}"}, status_code=503)
     return Response(content=data, media_type="audio/wav")
+
+
+@router.get("/state")
+def get_state() -> JSONResponse:
+    """Current voice-loop state (orb bridge): idle/hearing/thinking/speaking."""
+    from walmai import orb_state
+
+    return JSONResponse({"state": orb_state.get_state()})
+
+
+class StateBody(BaseModel):
+    state: str
+
+
+@router.post("/state")
+def post_state(body: StateBody) -> JSONResponse:
+    """Client-announced state (e.g. UI sets 'hearing' while the mic is open)."""
+    from walmai import orb_state
+
+    s = (body.state or "").strip().lower()
+    if s not in orb_state.VALID:
+        return JSONResponse({"error": f"state must be one of {sorted(orb_state.VALID)}"}, status_code=400)
+    orb_state.set_state(s)
+    return JSONResponse({"state": s, "ok": True})
 
 
 @router.get("/info")
@@ -113,8 +140,15 @@ async def stt(file: UploadFile = File(...)) -> JSONResponse:
     try:
         from fastapi.concurrency import run_in_threadpool
 
+        from walmai import orb_state
+
+        orb_state.set_state("thinking")
         text = await run_in_threadpool(_transcribe_path, path)
+        orb_state.set_state("idle")
     except Exception as exc:
+        from walmai import orb_state
+
+        orb_state.set_state("idle")
         return JSONResponse({"error": f"STT failed: {exc}"}, status_code=503)
     finally:
         try:

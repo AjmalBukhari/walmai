@@ -72,6 +72,12 @@ def main(argv: list[str] | None = None) -> None:
     orb_thread = threading.Thread(target=orb.run, daemon=True, name="orb")
     orb_thread.start()
 
+    # State bridge: the orb reacts to the server's voice-loop states
+    # (thinking/speaking/hearing) written to ~/.walmai/orb-state.json.
+    from walmai import orb_state
+
+    orb_state.watch(orb)
+
     # ---- 4. Tray ---------------------------------------------------------
     tray_ref: list = []
 
