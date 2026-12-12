@@ -152,6 +152,13 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     app.include_router(router)
 
+    # Feature parity: mount OpenUltron's extended routes (managed agents,
+    # templates, approvals, connectors, research, savings, speech health)
+    # onto the OpenJarvis app. Fully optional — WalmAI runs without it.
+    from walmai import ultron_mount
+
+    ultron_mount.mount(app)
+
     # The mobile app (Capacitor) calls this server cross-origin from its own
     # WebView origin; local-first tool, so allow any origin here. Desktop and
     # the Vite proxy stay same-origin and are unaffected.

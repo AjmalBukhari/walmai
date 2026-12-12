@@ -77,6 +77,7 @@ def speak(body: SpeakBody) -> Response:
 @router.get("/info")
 def info() -> JSONResponse:
     from walmai import config as wconfig
+    from walmai import ultron_mount
 
     vc = wconfig.load_config().voice
     return JSONResponse(
@@ -90,6 +91,7 @@ def info() -> JSONResponse:
             "tts_voice": vc.tts_voice,
             "tts_backend": voice.tts_backend_name(),
             "stt_backend": voice.stt_backend_name(),
+            "ultron_mount": ultron_mount.mount_report(),
         }
     )
 

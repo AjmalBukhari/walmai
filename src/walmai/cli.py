@@ -414,6 +414,14 @@ def build_cli():
             rows.append(("TTS (edge)", "[yellow]edge-tts missing[/yellow]"))
         rows.append(("TTS backend", voice_mod.tts_backend_name()))
         rows.append(("STT backend", voice_mod.stt_backend_name()))
+        from walmai import ultron_mount
+
+        report = ultron_mount.mount_report()
+        if report["mounted"]:
+            rows.append(("OpenUltron routes", f"[green]{len(report['mounted'])} group(s) mounted[/green] (managed-agents, approvals, connectors, research, …)"))
+        else:
+            src = ultron_mount.find_ultron_src()
+            rows.append(("OpenUltron routes", "[dim]not mounted — OpenUltron checkout nahi mila (WALMAI_ULTRON_SRC set karein)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
         if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
             vs = voice_mod.voicestudio_status()
             if vs.get("reachable"):
