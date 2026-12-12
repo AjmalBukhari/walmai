@@ -1,0 +1,233 @@
+"""Service supervision for the WalmAI desktop shell.
+
+``ensure_services()`` starts (hidden) the WalmAI API server and the HUD
+frontend when they are not already running, auto-picking free ports when other
+apps (OpenJarvis, OpenUltron, anything) hold the defaults.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]  # .../walmai
+FRONTEND = ROOT / "app"  # the unslop-designed WalmAI app (Vite + React)
+NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+CHILDREN: list[subprocess.Popen] = []
+
+
+def _port_open(port: int, host: str = "127.0.0.1") -> bool:
+    import socket
+
+    try:
+        with socket.create_connection((host, port), 0.4):
+            return True
+    except OSError:
+        return False
+
+
+def _find_free_port(first: int, host: str = "127.0.0.1") -> int:
+    for port in range(first, first + 50):
+        if not _port_open(port, host):
+            return port
+    return first
+
+
+def _is_walmai_api(port: int) -> bool:
+    try:
+        import httpx
+
+        r = httpx.get(f"http://127.0.0.1:{port}/v1/walmai/info", timeout=2)
+        return r.status_code == 200 and "walmai" in r.text
+    except Exception:
+        return False
+
+
+def _is_hud(port: int) -> bool:
+    try:
+        import httpx
+
+        r = httpx.get(f"http://127.0.0.1:{port}/", timeout=2)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+def services_log():
+    from walmai.config import state_dir
+
+    p = state_dir() / "desktop-services.log"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return open(p, "ab")  # noqa: SIM115 — lives as long as the children
+
+
+def ensure_services(verbose: bool = False) -> tuple[int, int]:
+    """Start the API server + HUD frontend. Returns ``(api_port, hud_port)``."""
+    from walmai.config import load_config
+
+    cfg = load_config()
+    out = services_log()
+
+    # ---- API server ----------------------------------------------------
+    # Reuse an already-running WalmAI server when possible.
+    api_port = cfg.server.port
+    state = _read_walmai_state()
+    if state and _is_walmai_api(state.get("port", -1)):
+        api_port = state["port"]
+    elif not _is_walmai_api(api_port):
+        if _port_open(api_port):
+            api_port = _find_free_port(api_port)
+        CHILDREN.append(
+            subprocess.Popen(
+                [sys.executable, "-m", "walmai", "serve", "--port", str(api_port)],
+                cwd=str(ROOT),
+                stdout=out,
+                stderr=out,
+                creationflags=NOWIN,
+            )
+        )
+        if verbose:
+            print(f"Started WalmAI server on port {api_port}")
+        # wait for it
+        for _ in range(180):
+            if _is_walmai_api(api_port):
+                break
+            time.sleep(1)
+
+    # ---- HUD frontend ----------------------------------------------------
+    hud_port = cfg.server.hud_port
+    if not _port_open(hud_port):
+        CHILDREN.append(
+            subprocess.Popen(
+                _npm_command(hud_port),
+                cwd=str(FRONTEND),
+                stdout=out,
+                stderr=out,
+                creationflags=NOWIN,
+                env={**os.environ, "OPENJARVIS_VITE_PROXY_TARGET": f"http://127.0.0.1:{api_port}"},
+            )
+        )
+        if verbose:
+            print(f"Started HUD on port {hud_port}")
+        for _ in range(120):
+            if _port_open(hud_port):
+                break
+            time.sleep(1)
+
+    return api_port, hud_port
+
+
+def _read_walmai_state() -> dict | None:
+    from walmai.serve_cmd import read_state
+
+    return read_state()
+
+
+def _npm_command(port: int) -> list[str]:
+    """Command that starts the HUD dev server.
+
+    Calls Vite's CLI through node directly instead of ``npm run dev``: the npm
+    .cmd shims on Windows interact badly with Python's ``shell=True`` quoting
+    (cmd.exe quote-stripping mangles ``"npm.cmd" ...``), and going straight to
+    ``node vite.js`` is also faster and has no engine-strict surprises.
+    """
+    import shutil
+
+    node = shutil.which("node") or "node"
+    vite_js = FRONTEND / "node_modules" / "vite" / "bin" / "vite.js"
+    return [
+        node, str(vite_js),
+        "--host", "127.0.0.1",
+        "--port", str(port),
+        "--strictPort",
+    ]
+
+
+def frontend_dependencies_installed() -> bool:
+    return (FRONTEND / "node_modules").exists()
+
+
+def stop_services() -> None:
+    """Terminate everything this shell started."""
+    try:
+        import psutil
+
+        for p in CHILDREN:
+            try:
+                parent = psutil.Process(p.pid)
+                for child in parent.children(recursive=True):
+                    child.terminate()
+                parent.terminate()
+            except psutil.Error:
+                pass
+    except ImportError:
+        for p in CHILDREN:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+    CHILDREN.clear()
+
+
+def stop_server_process() -> bool:
+    """Stop the WalmAI API server via its pid state file. True if stopped."""
+    from walmai.serve_cmd import read_state
+
+    state = read_state()
+    if not state:
+        return False
+    try:
+        import psutil
+
+        pid = state.get("pid")
+        if pid:
+            proc = psutil.Process(pid)
+            for child in proc.children(recursive=True):
+                child.terminate()
+            proc.terminate()
+            return True
+    except ImportError:
+        pass
+    except Exception:
+        return False
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Autostart (Windows registry Run key)
+# ---------------------------------------------------------------------------
+
+
+def set_autostart(on: bool) -> None:
+    if os.name != "nt":
+        return
+    import winreg
+
+    exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+        if on:
+            winreg.SetValueEx(k, "WalmAI", 0, winreg.REG_SZ,
+                              f'"{exe}" -m walmai.desktop')
+        else:
+            try:
+                winreg.DeleteValue(k, "WalmAI")
+            except FileNotFoundError:
+                pass
+
+
+def autostart_on() -> bool:
+    if os.name != "nt":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, "WalmAI")
+            return True
+    except OSError:
+        return False

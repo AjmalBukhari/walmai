@@ -1,0 +1,354 @@
+"""The WalmAI overlay circle — Ultron's orb, ported.
+
+A churning web of nodes on a sphere, each wired to its nearest neighbours,
+with synapses firing along the strands, a white-hot core and a soft haze —
+pre-rendered as a seamless loop, exactly like OpenUltron's floating orb
+(`ultron_desktop.py`). The AI's name sits under the orb.
+
+States drive the colour and intensity:
+  idle      — dim ember, slow turn
+  hearing   — the web churns harder, more sparks
+  thinking  — amber, fastest churn
+  speaking  — bright red
+  paused/error/starting — muted
+
+Click = open the app. Drag = move. Right-click = menu. Esc = hide.
+"""
+
+from __future__ import annotations
+
+import threading
+
+import numpy as np
+
+_MESH: dict = {}
+
+# Ultron's state colours, verbatim — the orb *is* Ultron's circle.
+COLORS: dict[str, tuple[int, int, int]] = {
+    "idle": (255, 40, 30),
+    "hearing": (255, 70, 50),
+    "thinking": (255, 150, 30),
+    "speaking": (255, 30, 20),
+    "paused": (110, 110, 110),
+    "error": (180, 0, 200),
+    "starting": (110, 110, 110),
+}
+ACTIVE = ("hearing", "thinking", "speaking")
+
+
+def _mesh(shell: int = 260, inner: int = 80, links: int = 3):
+    """Nodes on and inside a sphere, each wired to its nearest neighbours."""
+    if not _MESH:
+        rng = np.random.default_rng(7)
+        i = np.arange(shell)
+        y = 1 - i / (shell - 1) * 2
+        ring = np.sqrt(1 - y * y)
+        a = np.pi * (3 - np.sqrt(5)) * i
+        shell_pts = np.stack([np.cos(a) * ring, y, np.sin(a) * ring], 1) * rng.uniform(
+            0.72, 1.04, (shell, 1)
+        )
+        d = rng.normal(size=(inner, 3))
+        inner_pts = (
+            d
+            / np.linalg.norm(d, axis=1, keepdims=True)
+            * (0.08 + rng.random((inner, 1)) ** 0.7 * 0.6)
+        )
+        pts = np.concatenate([shell_pts, inner_pts]).astype(np.float32)
+        dist = ((pts[:, None] - pts[None]) ** 2).sum(-1)
+        np.fill_diagonal(dist, 9)
+        near = np.argsort(dist, 1)[:, :links]
+        edges = np.array(
+            sorted({(min(a, b), max(a, b)) for a, row in enumerate(near) for b in row})
+        )
+        _MESH.update(
+            pts=pts,
+            edges=edges,
+            seed=rng.random(len(pts)).astype(np.float32) * 6.283,
+            sparks=np.stack([rng.integers(0, len(edges), 40), rng.random(40)], 1),
+        )
+    return _MESH
+
+
+def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
+    """The orb as *n* seamlessly looping frames (one full turn over n)."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    m = _mesh()
+    pts, edges, seed, sparks = m["pts"], m["edges"], m["seed"], m["sparks"]
+    big = size * 3
+    c = big / 2
+    col = np.array(rgb, np.float32)
+    hot = np.array([255, 200, 170], np.float32)
+    frames = []
+    for i in range(n):
+        th = 2 * np.pi * i / n
+        R = big * 0.30 * (1 + 0.10 * np.sin(th) + (0.06 if active else 0))
+        px, py, pz = pts[:, 0], pts[:, 1], pts[:, 2]
+        k = (
+            1
+            + 0.2 * np.sin(px * 5.2 + th) * np.cos(py * 4.1 - th)
+            + 0.13 * np.sin(pz * 6.3 + py * 2 + 2 * th)
+            + (0.08 * np.sin(4 * th + seed * 3) if active else 0)
+        )
+        sw = th + 0.7 * np.sin(th + py * 2.4)
+        x0, y0, z0 = px * k, py * k, pz * k
+        x1 = x0 * np.cos(sw) + z0 * np.sin(sw)
+        z1 = -x0 * np.sin(sw) + z0 * np.cos(sw)
+        y2 = y0 * np.cos(0.35) - z1 * np.sin(0.35)
+        z2 = y0 * np.sin(0.35) + z1 * np.cos(0.35)
+        p = 3.2 / (3.2 - z2)
+        X, Y = c + x1 * R * p, c + y2 * R * p
+        img = Image.new("RGB", (big, big), (0, 0, 0))
+        d = ImageDraw.Draw(img)
+        order = np.argsort(z2[edges].mean(1))
+        for a, b in edges[order]:
+            depth = (z2[a] + z2[b]) / 4 + 0.5
+            bend = 0.3 * np.sin(seed[a] * 5 + seed[b] + th)
+            mx = (X[a] + X[b]) / 2 - (Y[b] - Y[a]) * bend
+            my = (Y[a] + Y[b]) / 2 + (X[b] - X[a]) * bend
+            u = np.linspace(0, 1, 5)
+            cx = (1 - u) ** 2 * X[a] + 2 * (1 - u) * u * mx + u ** 2 * X[b]
+            cy = (1 - u) ** 2 * Y[a] + 2 * (1 - u) * u * my + u ** 2 * Y[b]
+            shade = col * (0.25 + 0.6 * depth) + hot * 0.25 * depth ** 3
+            d.line(list(zip(cx, cy)), fill=tuple(np.clip(shade, 0, 255).astype(int)), width=1)
+        count = 40 if active else 14
+        for e, off in sparks[:count]:
+            a, b = edges[int(e)]
+            u = (off + i / n * (3 if active else 1)) % 1
+            t0 = max(0.0, u - 0.6)
+            d.line(
+                [
+                    (X[a] + (X[b] - X[a]) * t0, Y[a] + (Y[b] - Y[a]) * t0),
+                    (X[a] + (X[b] - X[a]) * u, Y[a] + (Y[b] - Y[a]) * u),
+                ],
+                fill=(255, 170, 140),
+                width=2,
+            )
+            hx, hy = X[a] + (X[b] - X[a]) * u, Y[a] + (Y[b] - Y[a]) * u
+            d.ellipse((hx - 2.5, hy - 2.5, hx + 2.5, hy + 2.5), fill=(255, 240, 230))
+        glow = img.filter(ImageFilter.GaussianBlur(big * 0.02))
+        img = ImageChops.add(ImageChops.add(img, glow), glow)
+        core = Image.new("RGB", (big, big), (0, 0, 0))
+        r = float(big * (0.07 + 0.015 * np.sin(2 * th) + (0.03 if active else 0)))
+        ImageDraw.Draw(core).ellipse((c - r, c - r, c + r, c + r), fill=(255, 230, 215))
+        img = ImageChops.add(img, core.filter(ImageFilter.GaussianBlur(r * 0.8)))
+        haze = Image.new("RGB", (big, big), (0, 0, 0))
+        hr = big * 0.4
+        ImageDraw.Draw(haze).ellipse(
+            (c - hr, c - hr, c + hr, c + hr), fill=tuple(int(v * 0.35) for v in rgb)
+        )
+        img = ImageChops.add(img, haze.filter(ImageFilter.GaussianBlur(big * 0.12)))
+        out = img.convert("RGBA")
+        alpha = img.convert("L").point(lambda v: 0 if v < 8 else min(255, int(v * 1.7)))
+        out.putalpha(alpha)
+        frames.append(out.resize((size, size), Image.LANCZOS))
+    return frames
+
+
+# State -> window opacity (Ultron's widget dims while idle).
+ALPHA = {
+    "idle": 0.9,
+    "hearing": 1.0,
+    "thinking": 1.0,
+    "speaking": 1.0,
+    "paused": 0.55,
+    "error": 0.9,
+    "starting": 0.6,
+}
+
+
+class OrbWidget:
+    """Small always-on-top orb with the AI's name under it.
+
+    Click = open the app, drag = move, right-click = menu, Esc = hide.
+    ``set_state`` is thread-safe; frames are pre-rendered in a background
+    thread because rendering all looks takes a few seconds.
+    """
+
+    KEY = "#010203"  # this colour is see-through on Windows
+
+    def __init__(self, label: str, on_open=None, on_hide=None, size: int = 96):
+        import tkinter as tk
+
+        self.label = label
+        self.on_open = on_open
+        self.on_hide = on_hide
+        try:
+            import ctypes
+
+            self.SIZE = round(size * ctypes.windll.user32.GetDpiForSystem() / 96)
+        except Exception:
+            self.SIZE = size
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.win = tk.Toplevel(self.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        self.win.configure(bg=self.KEY)
+        self.LABEL_H = round(self.SIZE * 0.3)
+        self.canvas = tk.Canvas(
+            self.win, width=self.SIZE, height=self.SIZE + self.LABEL_H,
+            bg=self.KEY, highlightthickness=0, bd=0,
+        )
+        self.canvas.pack()
+        self._img = self.canvas.create_image(0, 0, anchor="nw")
+        # The name under the orb — shadow first for legibility on any wallpaper.
+        font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
+        ty = self.SIZE + self.LABEL_H // 2
+        self._shadow = self.canvas.create_text(
+            self.SIZE // 2 + 1, ty + 1, text=self.label, fill="#1a0202", font=font
+        )
+        self._text = self.canvas.create_text(
+            self.SIZE // 2, ty, text=self.label,
+            fill="#%02x%02x%02x" % COLORS["idle"], font=font,
+        )
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x, y = self._load_pos() or (sw - self.SIZE - 24, sh - self.SIZE - 90)
+        try:
+            import ctypes
+
+            m = ctypes.windll.user32.GetSystemMetrics
+            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+            x = min(max(vx, x), vx + vw - self.SIZE)
+            y = min(max(vy, y), vy + vh - self.SIZE)
+        except Exception:
+            pass
+        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+
+        self.state = "idle"
+        self.pil: dict[str, list] = {}
+        self._press = None
+        self._frame_idx = 0
+        threading.Thread(target=self._render_all, daemon=True, name="orb-render").start()
+
+        menu = tk.Menu(self.win, tearoff=0)
+        menu.add_command(label=f"Open {self.label}", command=self._open)
+        menu.add_command(label="Hide orb", command=self._hide)
+        for ev, fn in (
+            ("<ButtonPress-1>", self._down),
+            ("<B1-Motion>", self._drag),
+            ("<ButtonRelease-1>", self._up),
+            ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
+        ):
+            self.canvas.bind(ev, fn)
+        self.root.bind("<Escape>", lambda e: self._hide())
+        self.canvas.after(60, self._tick)
+
+    # -- rendering ------------------------------------------------------------
+    def _render_all(self) -> None:
+        try:
+            for st in ("idle", "starting", "paused", "hearing", "speaking", "thinking", "error"):
+                self.pil[st] = orb_frames(
+                    COLORS[st], self.SIZE, active=st in ACTIVE
+                )
+        except Exception:
+            pass
+
+    def _tick(self) -> None:
+        try:
+            frames = self.pil.get(self.state) or self.pil.get("idle")
+            if frames:
+                img = frames[self._frame_idx % len(frames)]
+                self._frame_idx += 1
+                self._set_photo(img)
+                self.win.attributes("-alpha", ALPHA.get(self.state, 0.9))
+            self.canvas.after(70, self._tick)
+        except Exception:
+            pass
+
+    _photo = None
+
+    def _set_photo(self, img) -> None:
+        from PIL import ImageTk
+
+        self._photo = ImageTk.PhotoImage(img)
+        self.canvas.itemconfig(self._img, image=self._photo)
+
+    # -- interaction -----------------------------------------------------------
+    def _open(self) -> None:
+        if self.on_open:
+            self.on_open()
+
+    def _hide(self) -> None:
+        self._save_pos()
+        self.win.withdraw()
+        if self.on_hide:
+            self.on_hide()
+
+    def _down(self, e) -> None:
+        self._press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
+
+    def _drag(self, e) -> None:
+        if not self._press:
+            return
+        x0, y0, wx, wy, moved = self._press
+        dx, dy = e.x_root - x0, e.y_root - y0
+        if moved or abs(dx) + abs(dy) > 4:
+            self._press[4] = True
+            self.win.geometry(f"+{wx + dx}+{wy + dy}")
+
+    def _up(self, e) -> None:
+        was_drag = self._press and self._press[4]
+        self._press = None
+        if not was_drag:
+            self.win.deiconify()
+            self._open()
+        self._save_pos()
+
+    def _save_pos(self) -> None:
+        try:
+            import json
+
+            from walmai.config import state_dir
+
+            p = state_dir() / "orb-pos.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(
+                json.dumps([self.win.winfo_x(), self.win.winfo_y()]), encoding="utf-8"
+            )
+        except Exception:
+            pass
+
+    def _load_pos(self):
+        try:
+            import json
+
+            from walmai.config import state_dir
+
+            p = state_dir() / "orb-pos.json"
+            if p.exists():
+                pos = json.loads(p.read_text(encoding="utf-8"))
+                return tuple(pos)
+        except Exception:
+            pass
+        return None
+
+    # -- public API ----------------------------------------------------------------
+    def set_state(self, state: str) -> None:
+        """Thread-safe state change (idle/hearing/thinking/speaking/paused/error)."""
+        if state in COLORS:
+            self.state = state
+            self._frame_idx = 0
+
+    def set_label(self, label: str) -> None:
+        """Thread-safe rename of the label under the orb."""
+        self.label = label
+        try:
+            self.canvas.itemconfig(self._text, text=label)
+            self.canvas.itemconfig(self._shadow, text=label)
+        except Exception:
+            pass
+
+    def show(self) -> None:
+        self.win.deiconify()
+
+    def run(self) -> None:
+        """Block this thread with the tkinter mainloop."""
+        self.root.mainloop()
+
+    def stop(self) -> None:
+        try:
+            self.root.quit()
+        except Exception:
+            pass
+

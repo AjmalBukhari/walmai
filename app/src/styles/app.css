@@ -1,0 +1,267 @@
+/* WalmAI app styles — quiet chrome. Depth comes from surface steps and
+   hairlines, never glows. The one rich moment is the orb (its own canvas). */
+
+/* ---------- shell ---------- */
+.shell {
+  display: flex;
+  height: 100%;
+}
+
+.rail {
+  width: 240px;
+  flex: 0 0 240px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-6) var(--s-4);
+  background: var(--surface-1);
+  border-right: 1px solid var(--hairline);
+  gap: var(--s-6);
+}
+
+.rail-brand {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: 0 var(--s-2);
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--t-20);
+  letter-spacing: -0.01em;
+  color: var(--text-1);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  height: 36px;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-control);
+  color: var(--text-2);
+  font-size: var(--t-14);
+  transition: color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease);
+}
+
+.nav-row:hover {
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+
+.nav-row.active {
+  color: var(--text-1);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.nav-row svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  flex: 0 0 16px;
+}
+
+.rail-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: 0 var(--s-2);
+}
+
+/* ---------- status dot (the signature detail) ---------- */
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--text-3);
+  font-size: var(--t-12);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: 0 0 8px;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.status-dot.listening { background: var(--good); }
+.status-dot.thinking { background: var(--accent); }
+.status-dot.speaking { background: var(--accent-text); }
+.status-dot.error { background: var(--bad); }
+
+/* ---------- main pane ---------- */
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.view {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---------- chat ---------- */
+.thread {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-8) var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  align-items: center;
+}
+
+.thread-inner {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  max-width: 85%;
+}
+
+.msg.user { align-self: flex-end; align-items: flex-end; }
+.msg.assistant { align-self: flex-start; align-items: flex-start; }
+
+.msg-role {
+  font-size: var(--t-12);
+  color: var(--text-3);
+  padding: 0 var(--s-1);
+}
+
+.msg-body {
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-card);
+  font-size: var(--t-14);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
+.msg.user .msg-body {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  border-bottom-right-radius: var(--s-1);
+}
+
+.msg.assistant .msg-body {
+  background: var(--surface-1);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  border-bottom-left-radius: var(--s-1);
+}
+
+.msg-body code {
+  font-family: var(--font-mono);
+  font-size: var(--t-12);
+  background: var(--bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ---------- composer ---------- */
+.composer {
+  padding: var(--s-4) var(--s-6) var(--s-6);
+  display: flex;
+  justify-content: center;
+}
+
+.composer-box {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-panel);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+
+.composer-box:focus-within {
+  border-color: rgba(235, 154, 104, 0.4);
+}
+
+.composer-input {
+  flex: 1;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: var(--t-14);
+  line-height: 1.5;
+  max-height: 160px;
+  padding: var(--s-2) var(--s-2);
+}
+
+.composer-input::placeholder {
+  color: var(--text-3);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 36px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-control);
+  font-size: var(--t-13);
+  font-weight: 500;
+  transition: background-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.btn:active { transform: scale(0.98); }
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn-primary:hover { background: #e8854c; }
+.btn-primary:disabled { opacity: 0.45; cursor: default; }
+
+.btn-quiet {
+  color: var(--text-2);
+}
+
+.btn-quiet:hover {
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+
+.btn-icon {
+  width: 36px;
+  padding: 0;
+}
+
+.btn-icon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}

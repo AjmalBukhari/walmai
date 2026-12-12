@@ -1,0 +1,76 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "walmai"
+version = "0.1.0"
+description = "WalmAI — a personal voice AI assistant: OpenJarvis brain + OpenUltron voice, with your own AI name"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = { text = "Apache-2.0" }
+authors = [{ name = "WalmAI Contributor" }]
+keywords = ["ai", "assistant", "voice", "local-first", "wake-word", "tts", "stt"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    # The brain: full OpenJarvis framework (agents, engine, memory, tools, evals)
+    "openjarvis",
+    # Core plumbing
+    "click>=8",
+    "rich>=13",
+    "tomlkit>=0.12",
+    "httpx>=0.27",
+    "psutil>=5.9",
+    # Server
+    "fastapi>=0.110",
+    "uvicorn>=0.30",
+    "pydantic>=2.0",
+    "python-multipart>=0.0.9",
+    # Voice out
+    "edge-tts>=7.0",
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "soundfile>=0.12",
+    # Voice in
+    "faster-whisper>=1.0",
+    "av>=11,<19",
+    "sounddevice>=0.5",
+    # Desktop shell
+    "pystray>=0.19",
+    "pillow>=10.0",
+    # Native desktop window (Edge Chromium / WebView2 on Windows)
+    "pywebview>=5.0",
+    "pythonnet>=3.0; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+wakeword = ["openwakeword>=0.6"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.4"]
+voice-cloud = ["openai>=1.30"]
+
+[project.scripts]
+walmai = "walmai.cli:main"
+
+[tool.uv.sources]
+openjarvis = { path = "../OpenJarvis" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/walmai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

@@ -1,0 +1,112 @@
+/* WalmAI design tokens — direction: calm, exact, a little warm.
+   World: a night desk, lamp light on paper and ink.
+   One accent (ember), used rarely: primary action, the status dot, the one
+   number that matters. Everything else is the tinted neutral ramp.
+   Spacing sits on a 4px grid. Radii nest: inner = outer - padding. */
+
+:root {
+  /* --- neutral ramp: warm ink --- */
+  --bg: #141110;
+  --surface-1: #1a1614;
+  --surface-2: #221d1a;
+  --surface-3: #2b2521;
+  --hairline: rgba(242, 236, 228, 0.08);
+  --hairline-strong: rgba(242, 236, 228, 0.16);
+
+  /* --- three text roles --- */
+  --text-1: #f2ece4;
+  --text-2: #b9aea3;
+  --text-3: #85796d;
+
+  /* --- one accent: ember --- */
+  --accent: #e0763a;
+  --accent-ink: #200f05; /* text on accent, >= 4.5:1 */
+  --accent-text: #eb9a68; /* accent as text on dark, >= 4.5:1 */
+
+  /* --- semantic, toned down to sit in the palette --- */
+  --good: #93a87e;
+  --bad: #cf6a5e;
+
+  /* --- type --- */
+  --font-ui: "Public Sans", system-ui, "Segoe UI", sans-serif;
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, monospace;
+  --t-12: 12px;
+  --t-13: 13px;
+  --t-14: 14px;
+  --t-16: 16px;
+  --t-20: 20px;
+  --t-28: 28px;
+  --t-40: 40px;
+
+  /* --- spacing: 4px grid --- */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+
+  /* --- radii: controls 8, cards 12, panels 16 --- */
+  --r-control: 8px;
+  --r-card: 12px;
+  --r-panel: 16px;
+
+  /* --- motion: one easing, short feedback / slower entrance --- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur-enter: 240ms;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: var(--t-14);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: rgba(224, 118, 58, 0.32);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

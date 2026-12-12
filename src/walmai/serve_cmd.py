@@ -1,0 +1,219 @@
+"""``walmai serve`` — the WalmAI API server.
+
+WalmAI = OpenJarvis brain + WalmAI voice/branding layer:
+
+1. First run without an AI name -> interactive name setup (the WalmAI flow).
+2. Loads the OpenJarvis config (engine/model/agent/memory/tools) and folds the
+   WalmAI persona into ``agent.default_system_prompt`` so *every* chat request
+   carries the user-chosen identity.
+3. Builds the OpenJarvis FastAPI app via ``create_app()`` (full chat, models,
+   memory, agents, telemetry routes) and mounts the WalmAI router on top.
+4. Auto-picks a free port when the default is held by another app.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+import time
+from pathlib import Path
+
+
+def _port_open(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.create_connection((host, port), 0.4):
+            return True
+    except OSError:
+        return False
+
+
+def _find_free_port(first: int, host: str = "127.0.0.1") -> int:
+    for port in range(first, first + 50):
+        if not _port_open(port, host):
+            return port
+    return first
+
+
+def _state_file() -> Path:
+    from walmai.config import state_dir
+
+    return state_dir() / "server.json"
+
+
+def _pid_file() -> Path:
+    from walmai.config import state_dir
+
+    return state_dir() / "server.pid"
+
+
+def _record_state(host: str, port: int) -> None:
+    state = {
+        "pid": os.getpid(),
+        "host": host,
+        "port": port,
+        "started": time.time(),
+        "ai_name": None,
+    }
+    try:
+        from walmai import branding
+
+        state["ai_name"] = branding.get_name()
+    except Exception:
+        pass
+    p = _state_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, p)
+    try:
+        _pid_file().write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_state() -> dict | None:
+    """Read the WalmAI server state file (for ``walmai status``)."""
+    try:
+        return json.loads(_state_file().read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def serve(host: str | None = None, port: int | None = None, *, log_level: str = "info") -> None:
+    """Build and run the WalmAI API server (blocks)."""
+    from rich.console import Console
+
+    from walmai import branding
+    from walmai.config import load_config as walmai_load
+
+    console = Console(stderr=True)
+    wcfg = walmai_load()
+
+    # ---- 1. First-run name setup (the WalmAI flow) -----------------------
+    if not branding.is_setup():
+        from walmai import namesetup
+
+        if sys.stdin.isatty():
+            namesetup.run_setup_cli(console)
+        else:
+            namesetup.setup_from_env()
+            if not branding.is_setup():
+                console.print(
+                    "[yellow]AI name set nahi hai — default 'WalmAI' use ho raha hai. "
+                    "Naam set karne ke liye: walmai name \"<naam>\"[/yellow]"
+                )
+
+    # ---- 2. OpenJarvis brain config + persona ----------------------------
+    from openjarvis.core.config import load_config as oj_load_config
+
+    oj_config = oj_load_config()
+    try:
+        oj_config.agent.default_system_prompt = branding.persona_system_prompt()
+    except Exception as exc:  # config may be frozen/typed; never fatal
+        console.print(f"[dim]persona inject skip: {exc}[/dim]")
+
+    # ---- 3. Engine resolution (OpenJarvis discovery + fallback) -----------
+    from openjarvis.engine import get_engine
+    from openjarvis.intelligence import register_builtin_models
+
+    register_builtin_models()
+    resolved = get_engine(oj_config)
+    if resolved is None:
+        console.print(
+            "[red bold]Koi inference engine available nahi![/red bold]\n"
+            "  llama.cpp / Ollama / vLLM chalayein, ya cloud keys set karein.\n"
+            "  Detail: walmai doctor"
+        )
+        sys.exit(1)
+    engine_name, engine = resolved
+
+    model_name = getattr(getattr(oj_config, "intelligence", None), "default_model", "") or ""
+    try:
+        available = engine.list_models() or []
+    except Exception:
+        available = []
+    if available and model_name and model_name not in available:
+        # Configured model missing on this engine — fall back to something real.
+        console.print(
+            f"[yellow]Model '{model_name}' engine par nahi mila; '{available[0]}' use ho raha hai.[/yellow]"
+        )
+        model_name = available[0]
+    if not model_name and available:
+        model_name = available[0]
+    model_name = model_name or engine_name
+
+    # ---- 4. FastAPI app: OpenJarvis create_app + WalmAI router -----------
+    from openjarvis.server.app import create_app
+
+    app = create_app(engine, model_name, config=oj_config, engine_name=engine_name)
+    from walmai.server_routes import router
+
+    app.include_router(router)
+
+    # The mobile app (Capacitor) calls this server cross-origin from its own
+    # WebView origin; local-first tool, so allow any origin here. Desktop and
+    # the Vite proxy stay same-origin and are unaffected.
+    try:
+        from starlette.middleware.cors import CORSMiddleware
+
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=["*"],
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+    except Exception:
+        pass
+
+    # ---- 5. Ports -------------------------------------------------------
+    bind_host = host or wcfg.server.host or "127.0.0.1"
+    bind_port = port if port is not None else wcfg.server.port
+    if _port_open(bind_port, bind_host) and not _is_walmai(bind_port):
+        chosen = _find_free_port(bind_port, bind_host)
+        console.print(
+            f"[yellow]Port {bind_port} pehle se used hai — WalmAI API {chosen} chal raha hai.[/yellow]"
+        )
+        bind_port = chosen
+
+    _record_state(bind_host, bind_port)
+    console.print(
+        f"[green bold]WalmAI API server[/green bold] — [bold]{branding.get_name()}[/bold]\n"
+        f"  Engine: [cyan]{engine_name}[/cyan]\n"
+        f"  Model:  [cyan]{model_name}[/cyan]\n"
+        f"  URL:    [cyan]http://{bind_host}:{bind_port}[/cyan]\n"
+        f"  WalmAI: [cyan]/v1/walmai/branding[/cyan] · [cyan]/v1/walmai/name[/cyan]"
+    )
+
+    # NOTE: WalmAI deliberately does NOT use openjarvis.server.daemon.run_server:
+    # that registers in ~/.openjarvis/server.pid and refuses to start when another
+    # OpenJarvis-family server (e.g. OpenUltron) is already registered. WalmAI
+    # keeps its own state in ~/.walmai/server.json instead.
+    try:
+        import uvicorn
+
+        uvicorn.run(app, host=bind_host, port=bind_port, log_level=log_level)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            _state_file().unlink(missing_ok=True)
+            _pid_file().unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _is_walmai(port: int) -> bool:
+    """True when *port* already serves a WalmAI server (idempotent starts)."""
+    try:
+        import httpx
+
+        r = httpx.get(f"http://127.0.0.1:{port}/v1/walmai/info", timeout=2)
+        return r.status_code == 200 and "walmai" in r.text
+    except Exception:
+        return False
+
+
+if __name__ == "__main__":
+    serve()
