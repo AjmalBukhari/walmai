@@ -191,6 +191,13 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     ultron_mount.mount(app)
 
+    # Voice bridge: the UI's /v1/speech/* routes now speak with WalmAI's own
+    # voice pipeline (edge-tts + FX / VoiceStudio, faster-whisper STT) instead
+    # of OpenUltron's backend discovery — same contract, integration not fork.
+    from walmai.speech_bridge import wire as _wire_speech
+
+    _wire_speech(app)
+
     # CORS is configured above via create_app(cors_origins=...) — scoped, not
     # wildcard. No extra middleware here (duplicate ACAO headers would break
     # browser clients).

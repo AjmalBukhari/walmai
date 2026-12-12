@@ -83,13 +83,21 @@ def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     return (y / peak * 0.9).astype(np.float32)
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def synth(
+    text: str,
+    voice: str | None = None,
+    rate: str | None = None,
+    pitch: str | None = None,
+) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with WalmAI FX, sample rate).
 
     Backend routing (config ``voice.tts_backend``):
     * ``edge``        — Edge neural (needs internet) → Windows SAPI fallback
     * ``voicestudio`` — local VoiceStudio service → edge → SAPI fallback
     * ``auto``        — VoiceStudio when reachable, else edge → SAPI
+
+    ``rate``/``pitch`` override the config per call (edge-tts style strings,
+    e.g. rate="+10%"); ``None`` keeps the configured values.
     """
     backend = tts_backend_name()
     chain: list = []
@@ -99,21 +107,30 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         chain = [_synth_voicestudio, _synth_edge]
     else:
         chain = [_synth_edge]
+    # Only forward overrides the caller actually set — keeps the monkeypatched
+    # (text, voice) fns in the test suite working unchanged.
+    kwargs: dict = {}
+    if rate is not None:
+        kwargs["rate"] = rate
+    if pitch is not None:
+        kwargs["pitch"] = pitch
     last_exc: Exception | None = None
     for step in chain:
         try:
-            return step(text, voice)
+            return step(text, voice, **kwargs)
         except Exception as exc:  # noqa: BLE001 — fall through to next engine
             last_exc = exc
     try:
-        return _synth_sapi(text)
+        return _synth_sapi(text, voice, **kwargs)
     except Exception:
         if last_exc is not None:
             raise last_exc
         raise
 
 
-def _synth_edge(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def _synth_edge(
+    text: str, voice: str | None = None, rate: str | None = None, pitch: str | None = None
+) -> tuple[np.ndarray, int]:
     import asyncio
 
     import edge_tts
@@ -121,8 +138,8 @@ def _synth_edge(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
 
     cfg = _voice_cfg()
     voice = voice or _env_voice or cfg.tts_voice
-    pitch = _env_pitch or cfg.pitch
-    rate = _env_rate or cfg.rate
+    pitch = pitch or _env_pitch or cfg.pitch
+    rate = rate or _env_rate or cfg.rate
 
     async def grab() -> bytes:
         buf = b""
@@ -137,7 +154,12 @@ def _synth_edge(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
     return fx(data, sr), sr
 
 
-def _synth_voicestudio(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def _synth_voicestudio(
+    text: str,
+    voice: str | None = None,
+    rate: str | None = None,
+    pitch: str | None = None,
+) -> tuple[np.ndarray, int]:
     """Text -> audio via an external VoiceStudio service (OpenAI-compatible).
 
     POST {voicestudio_url}/v1/audio/speech — the service keeps its models
@@ -155,6 +177,13 @@ def _synth_voicestudio(text: str, voice: str | None = None) -> tuple[np.ndarray,
     # Edge-style voice ids are meaningless to VoiceStudio; send an alias and
     # let the service map it to its active engine's default voice.
     payload["voice"] = "alloy" if not v or "@" in v or v.count("-") >= 2 else v
+    if rate:
+        # "+10%" / "-20%" -> OpenAI speed (1.0 = normal), clamped sane.
+        try:
+            pct = int(rate.replace("%", "").replace("+", ""))
+            payload["speed"] = max(0.1, min(4.0, 1.0 + pct / 100.0))
+        except ValueError:
+            pass
     with httpx.Client(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
         resp = client.post(f"{url}/v1/audio/speech", json=payload)
         resp.raise_for_status()
@@ -193,8 +222,17 @@ def voicestudio_status() -> dict:
         return {"reachable": False, "url": url, "error": str(exc)}
 
 
-def _synth_sapi(text: str) -> tuple[np.ndarray, int]:
-    """Offline fallback: Windows SAPI via PowerShell (always available on win32)."""
+def _synth_sapi(
+    text: str,
+    voice: str | None = None,
+    rate: str | None = None,
+    pitch: str | None = None,
+) -> tuple[np.ndarray, int]:
+    """Offline fallback: Windows SAPI via PowerShell (always available on win32).
+
+    ``voice``/``rate``/``pitch`` are accepted for contract parity; SAPI uses
+    the system default voice (per-call overrides would need COM, not PS).
+    """
     import subprocess
     import tempfile
 
