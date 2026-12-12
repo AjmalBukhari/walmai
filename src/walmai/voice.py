@@ -154,6 +154,88 @@ def _synth_edge(
     return fx(data, sr), sr
 
 
+# ---------------------------------------------------------------------------
+# Voice catalogue — the REAL edge-tts voice list, disk-cached for offline use
+# ---------------------------------------------------------------------------
+
+_VoicesCache: list[dict] | None = None
+
+
+def _voices_cache_path():
+    from walmai.config import state_dir
+
+    return state_dir() / "voices-cache.json"
+
+
+def _read_voices_cache() -> list[dict] | None:
+    try:
+        import json
+
+        data = json.loads(_voices_cache_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, list) and data else None
+    except Exception:
+        return None
+
+
+def _write_voices_cache(voices: list[dict]) -> None:
+    try:
+        import json
+
+        p = _voices_cache_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(voices), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        pass  # cache is best-effort
+
+
+async def _fetch_edge_voices_async() -> list[dict]:
+    import edge_tts
+
+    raw = await edge_tts.list_voices()
+    out = []
+    for v in raw:
+        short = str(v.get("ShortName", ""))
+        if not short:
+            continue
+        out.append(
+            {
+                "id": short,
+                "locale": str(v.get("Locale", "")),
+                "gender": str(v.get("Gender", "")),
+            }
+        )
+    out.sort(key=lambda v: (v["locale"], v["id"]))
+    return out
+
+
+def list_tts_voices() -> tuple[list[dict], str]:
+    """(voices, source) with source in ``edge`` (live) | ``cache`` | ``none``.
+
+    Live-fetches the edge-tts catalogue and caches it to disk, so the voice
+    picker keeps working on later offline runs. Never raises.
+    """
+    global _VoicesCache
+    if _VoicesCache is not None:
+        return _VoicesCache, "edge"
+    try:
+        import asyncio
+
+        voices = asyncio.run(_fetch_edge_voices_async())
+        if voices:
+            _VoicesCache = voices
+            _write_voices_cache(voices)
+            return voices, "edge"
+    except Exception:
+        pass
+    cached = _read_voices_cache()
+    if cached:
+        _VoicesCache = cached
+        return cached, "cache"
+    return [], "none"
+
+
 def _synth_voicestudio(
     text: str,
     voice: str | None = None,

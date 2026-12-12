@@ -14,7 +14,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { NameSetupGate } from './components/NameSetupGate';
+import { OnboardingGate } from './components/Onboarding';
 import App from './App';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
@@ -49,9 +49,9 @@ initApiBase().finally(() => {
     <StrictMode>
       <ErrorBoundary>
         <BrowserRouter>
-          <NameSetupGate>
+          <OnboardingGate>
             <App />
-          </NameSetupGate>
+          </OnboardingGate>
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

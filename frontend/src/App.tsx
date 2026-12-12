@@ -1,7 +1,11 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Routes, Route } from 'react-router';
 import { Layout } from './components/Layout';
+import { HomePage } from './pages/HomePage';
 import { ChatPage } from './pages/ChatPage';
+import { ConversationsPage } from './pages/ConversationsPage';
+import { ModelsPage } from './pages/ModelsPage';
+import { FilesPage } from './pages/FilesPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { GetStartedPage } from './pages/GetStartedPage';
@@ -13,6 +17,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
+import { orbMachine } from './lib/orbState';
+import { identityStore } from './lib/identity';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
@@ -48,6 +54,23 @@ export default function App() {
   const setOptInModalOpen = useAppStore((s) => s.setOptInModalOpen);
   const markOptInModalSeen = useAppStore((s) => s.markOptInModalSeen);
   const savings = useAppStore((s) => s.savings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+
+  // Orb state machine: server voice-loop state + live mic/playback levels.
+  // Started once for the app lifetime (start() is idempotent).
+  useEffect(() => {
+    orbMachine.start();
+  }, []);
+
+  // The server identity is the source of truth for the theme: hydrate and
+  // adopt it into local settings so the whole app follows one identity.
+  useEffect(() => {
+    void identityStore.hydrate().then((id) => {
+      if (id.theme && id.theme !== useAppStore.getState().settings.theme) {
+        useAppStore.getState().updateSettings({ theme: id.theme });
+      }
+    });
+  }, []);
 
   // Apply theme class to <html>
   useEffect(() => {
@@ -194,13 +217,19 @@ export default function App() {
       <UpdateChecker />
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<ChatPage />} />
-          <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="get-started" element={<GetStartedPage />} />
+          <Route index element={<HomePage />} />
+          <Route path="chat" element={<ChatPage />} />
+          <Route path="conversations" element={<ConversationsPage />} />
+          <Route path="models" element={<ModelsPage />} />
+          <Route path="knowledge" element={<DataSourcesPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
-          <Route path="agents" element={<AgentsPage />} />
+          <Route path="files" element={<FilesPage />} />
+          <Route path="activity" element={<LogsPage />} />
           <Route path="logs" element={<LogsPage />} />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="get-started" element={<GetStartedPage />} />
         </Route>
         {/* Full-screen, outside the sidebar layout. */}
         <Route path="voice" element={<UltronPage />} />

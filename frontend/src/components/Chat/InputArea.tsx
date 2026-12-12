@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
@@ -82,6 +83,19 @@ function useResearchCorpusSync(enabled: boolean): {
 export function InputArea() {
   const [input, setInput] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // HomePage command input hands prompts over via router state: adopt them
+  // once, then clear the history entry so a refresh doesn't resend.
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const st = location.state as { prompt?: string } | null;
+    if (st?.prompt) {
+      setInput(st.prompt);
+      navigate(location.pathname, { replace: true, state: null });
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  }, [location.state, location.pathname, navigate]);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 

@@ -129,6 +129,46 @@ class AudioEngine {
     if (this.state === 'listening' || this.state === 'requesting') this.setState('inactive');
   }
 
+  /**
+   * Attach an EXTERNALLY captured mic stream (e.g. MediaRecorder in
+   * useSpeech) to the analysers — the orb/visualizers react to real mic audio
+   * without a second getUserMedia. Does not own the stream: call
+   * `detachExternalStream` when the owner stops it.
+   */
+  attachExternalStream(stream: MediaStream): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.detachExternalStream();
+    try {
+      this.micSource = ctx.createMediaStreamSource(stream);
+      this.micAnalyser = ctx.createAnalyser();
+      this.micAnalyser.fftSize = 1024;
+      this.micAnalyser.smoothingTimeConstant = 0.7;
+      this.micTime = new Uint8Array(this.micAnalyser.fftSize);
+      this.micSource.connect(this.micAnalyser);
+      this.setState('listening');
+    } catch {
+      this.micSource = null;
+      this.micAnalyser = null;
+      this.micTime = null;
+    }
+  }
+
+  /** Detach an external stream WITHOUT stopping its tracks (owner keeps them). */
+  detachExternalStream(): void {
+    if (!this.micSource) return;
+    try {
+      this.micSource.disconnect();
+    } catch {
+      /* already gone */
+    }
+    this.micSource = null;
+    this.micAnalyser = null;
+    this.micTime = null;
+    this.level.mic = 0;
+    if (this.state === 'listening') this.setState('inactive');
+  }
+
   // ---------------------------------------------------------------- playback
 
   /**

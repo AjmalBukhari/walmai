@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
+import { audioEngine } from '../lib/audioEngine';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
@@ -29,6 +30,9 @@ export function useSpeech() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+      // Feed the REAL mic audio to the shared analyser so the orb and
+      // visualizers react to whoever is talking (master prompt §5).
+      audioEngine.attachExternalStream(stream);
 
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
@@ -41,6 +45,7 @@ export function useSpeech() {
       mediaRecorderRef.current = recorder;
       setState('recording');
     } catch (err) {
+      audioEngine.detachExternalStream();
       setError('Microphone access denied');
       setState('idle');
     }
@@ -56,6 +61,7 @@ export function useSpeech() {
 
       recorder.onstop = async () => {
         setState('transcribing');
+        audioEngine.detachExternalStream();
 
         // Stop all audio tracks
         streamRef.current?.getTracks().forEach((track) => track.stop());

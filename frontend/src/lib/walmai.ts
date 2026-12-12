@@ -1,6 +1,8 @@
 // WalmAI branding layer — talks to the /v1/walmai/* API and applies the
 // user-chosen AI name across the whole UI (title, setup gate, headers).
 
+import { aiName as centralAiName } from './identity';
+
 export interface WalmAINameState {
   name: string;
   is_set: boolean;
@@ -17,15 +19,28 @@ export interface WalmAIBranding extends Record<string, unknown> {
   persona_system_prompt?: string;
 }
 
+export interface VoiceOption {
+  id: string;
+  locale: string;
+  gender: string;
+}
+
 const WALMAI_BASE = ''; // same-origin via the Vite proxy (/v1/*)
 
-/** The AI's name as the user chose it (falls back before branding loads). */
+/** The AI's name — centralized in AssistantIdentity (server is the source of truth). */
 export function aiName(): string {
-  try {
-    return localStorage.getItem('walmai-name') || 'WalmAI';
-  } catch {
-    return 'WalmAI';
-  }
+  return centralAiName();
+}
+
+/** The REAL edge-tts voice catalogue (disk-cached server-side for offline runs). */
+export async function fetchVoices(localePrefix = ''): Promise<{ voices: VoiceOption[]; source: string }> {
+  const url = localePrefix
+    ? `/v1/walmai/voices?locale=${encodeURIComponent(localePrefix)}`
+    : '/v1/walmai/voices';
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`voices fetch failed: ${res.status}`);
+  const body = (await res.json()) as { voices: VoiceOption[]; source: string };
+  return { voices: body.voices ?? [], source: body.source ?? 'none' };
 }
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {

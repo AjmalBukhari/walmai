@@ -121,3 +121,66 @@ def test_identity_post_invalid_theme_ignored(client):
     r = client.post("/v1/walmai/identity", json={"theme": "neon"})
     assert r.status_code == 200
     assert r.json()["theme"] == "dark"  # unchanged
+
+
+def test_voices_endpoint_never_raises(client):
+    # Offline-safe by contract: 200 with a source label, whatever the network does.
+    r = client.get("/v1/walmai/voices")
+    assert r.status_code == 200
+    body = r.json()
+    assert isinstance(body["voices"], list)
+    assert body["source"] in ("edge", "cache", "none")
+
+
+def test_voices_locale_filter(client, monkeypatch):
+    from walmai import voice as voice_mod
+
+    fake = [
+        {"id": "en-US-ChristopherNeural", "locale": "en-US", "gender": "Male"},
+        {"id": "hi-IN-MadhurNeural", "locale": "hi-IN", "gender": "Male"},
+        {"id": "en-GB-RyanNeural", "locale": "en-GB", "gender": "Male"},
+    ]
+    monkeypatch.setattr(voice_mod, "list_tts_voices", lambda: (fake, "cache"))
+    r = client.get("/v1/walmai/voices")
+    assert r.json()["total"] == 3
+    r2 = client.get("/v1/walmai/voices", params={"locale": "en-"})
+    assert r2.json()["total"] == 2
+    r3 = client.get("/v1/walmai/voices", params={"locale": "hi-IN"})
+    assert r3.json()["total"] == 1
+    assert r3.json()["voices"][0]["id"] == "hi-IN-MadhurNeural"
+
+
+# ---------------------------------------------------------------- files
+
+
+def test_upload_list_get_delete_roundtrip(client):
+    r = client.post("/v1/walmai/upload", files={"file": ("hello.txt", b"namaste dunia", "text/plain")})
+    assert r.status_code == 200
+    meta = r.json()
+    fid = meta["id"]
+    assert len(fid) == 12
+    assert meta["name"] == "hello.txt"
+    assert meta["size"] == len(b"namaste dunia")
+
+    r2 = client.get("/v1/walmai/files")
+    assert r2.status_code == 200
+    assert any(f["id"] == fid for f in r2.json()["files"])
+
+    r3 = client.get(f"/v1/walmai/files/{fid}")
+    assert r3.status_code == 200
+    assert r3.content == b"namaste dunia"
+    assert r3.headers["content-type"].startswith("text/plain")
+
+    r4 = client.delete(f"/v1/walmai/files/{fid}")
+    assert r4.status_code == 200
+    assert client.get(f"/v1/walmai/files/{fid}").status_code == 404
+
+
+def test_upload_rejects_empty(client):
+    r = client.post("/v1/walmai/upload", files={"file": ("empty.txt", b"", "text/plain")})
+    assert r.status_code == 400
+
+
+def test_file_endpoints_reject_bad_ids(client):
+    assert client.get("/v1/walmai/files/zzz-invalid").status_code == 404
+    assert client.delete("/v1/walmai/files/../../evil").status_code in (400, 404)

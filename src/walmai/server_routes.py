@@ -17,8 +17,14 @@ Endpoints (all under ``/v1/walmai``):
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import time
+import uuid
+
 from fastapi import APIRouter, File, Response, UploadFile, WebSocket
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
@@ -65,6 +71,19 @@ def set_name(body: NameBody) -> JSONResponse:
 @router.get("/branding")
 def get_branding() -> JSONResponse:
     return JSONResponse(branding.branding_payload())
+
+
+@router.get("/voices")
+def list_voices(locale: str = "") -> JSONResponse:
+    """The REAL TTS voice catalogue (edge-tts), disk-cached for offline runs.
+
+    Optional ``?locale=hi-IN`` prefix filter; empty returns everything.
+    """
+    voices, source = voice.list_tts_voices()
+    if locale:
+        prefix = locale.strip().lower()
+        voices = [v for v in voices if str(v.get("locale", "")).lower().startswith(prefix)]
+    return JSONResponse({"voices": voices, "source": source, "total": len(voices)})
 
 
 class IdentityBody(BaseModel):
@@ -156,6 +175,9 @@ def speak(body: SpeakBody) -> Response:
     except Exception as exc:  # voice is best-effort; never 500 the chat
         orb_state.set_state("idle")
         return JSONResponse({"error": f"TTS failed: {exc}"}, status_code=503)
+    # Utterance synthesized; the client drives 'speaking' visuals from the
+    # real playback level (audioEngine), so the bridge state returns to idle.
+    orb_state.set_state("idle")
     return Response(content=data, media_type="audio/wav")
 
 
@@ -181,6 +203,130 @@ def post_state(body: StateBody) -> JSONResponse:
         return JSONResponse({"error": f"state must be one of {sorted(orb_state.VALID)}"}, status_code=400)
     orb_state.set_state(s)
     return JSONResponse({"state": s, "ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Files — real local file storage for chat attachments (~/.walmai/uploads)
+# ---------------------------------------------------------------------------
+
+UPLOAD_MAX_BYTES = 25 * 1024 * 1024
+_FID_RE = re.compile(r"^[a-f0-9]{12}$")
+
+
+def _uploads_dir():
+    from walmai.config import state_dir
+
+    d = state_dir() / "uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@router.post("/upload")
+async def upload_file(file: UploadFile = File(...)) -> JSONResponse:
+    """Store an uploaded file locally; returns its id + metadata."""
+    data = await file.read()
+    if not data:
+        return JSONResponse({"error": "empty file"}, status_code=400)
+    if len(data) > UPLOAD_MAX_BYTES:
+        return JSONResponse({"error": "file too large (max 25 MB)"}, status_code=413)
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    ext = "".join(ch for ch in ext if ch.isalnum())[:10]
+    fid = uuid.uuid4().hex[:12]
+    disk_name = f"{fid}.{ext}" if ext else fid
+    path = _uploads_dir() / disk_name
+    try:
+        path.write_bytes(data)
+    except OSError as exc:
+        return JSONResponse({"error": f"write failed: {exc}"}, status_code=500)
+    meta = {
+        "id": fid,
+        "name": os.path.basename(file.filename or f"file{ext}")[:200],
+        "mime": file.content_type or "application/octet-stream",
+        "size": len(data),
+        "created": time.time(),
+    }
+    try:
+        (_uploads_dir() / f"{fid}.json").write_text(json.dumps(meta), encoding="utf-8")
+    except OSError:
+        pass  # sidecar is best-effort; the file itself is the source of truth
+    return JSONResponse(meta)
+
+
+@router.get("/files")
+def list_files() -> JSONResponse:
+    """List stored uploads (newest first)."""
+    d = _uploads_dir()
+    out = []
+    try:
+        entries = sorted(d.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        entries = []
+    for p in entries:
+        if p.suffix == ".json" or not p.is_file():
+            continue
+        fid = p.stem
+        if not _FID_RE.match(fid):
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        meta = {
+            "id": fid,
+            "name": p.name,
+            "size": st.st_size,
+            "mime": "application/octet-stream",
+            "created": st.st_ctime,
+        }
+        sidecar = d / f"{fid}.json"
+        if sidecar.exists():
+            try:
+                meta.update(json.loads(sidecar.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        out.append(meta)
+    return JSONResponse({"files": out})
+
+
+def _resolve_upload(fid: str):
+    """(path, meta) for a valid file id, or (None, None)."""
+    if not _FID_RE.match(fid or ""):
+        return None, None
+    d = _uploads_dir()
+    for p in d.iterdir():
+        if p.stem == fid and p.suffix != ".json" and p.is_file():
+            return p, d / f"{fid}.json"
+    return None, None
+
+
+@router.get("/files/{fid}")
+def get_file(fid: str) -> Response:
+    """Serve an uploaded file (inline; browsers download non-media types)."""
+    path, sidecar = _resolve_upload(fid)
+    if path is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    mime = "application/octet-stream"
+    if sidecar is not None and sidecar.exists():
+        try:
+            mime = str(json.loads(sidecar.read_text(encoding="utf-8")).get("mime", mime))
+        except Exception:
+            pass
+    return FileResponse(path, media_type=mime)
+
+
+@router.delete("/files/{fid}")
+def delete_file(fid: str) -> JSONResponse:
+    """Delete an uploaded file + its metadata sidecar."""
+    path, sidecar = _resolve_upload(fid)
+    if path is None:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    try:
+        path.unlink()
+        if sidecar is not None and sidecar.exists():
+            sidecar.unlink()
+    except OSError as exc:
+        return JSONResponse({"error": f"delete failed: {exc}"}, status_code=500)
+    return JSONResponse({"ok": True, "id": fid})
 
 
 @router.get("/info")

@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/shadcn.css";
+@import "./styles/walmai-ui.css";
 @custom-variant dark (&:is(.dark *));
 
 /*

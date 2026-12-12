@@ -52,6 +52,16 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+/** Pinned conversations first, then most-recent activity. */
+function sortConversations(list: Conversation[]): Conversation[] {
+  return [...list].sort((a, b) => {
+    const ap = a.pinned ? 1 : 0;
+    const bp = b.pinned ? 1 : 0;
+    if (ap !== bp) return bp - ap;
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
 function loadConversations(): ConversationStore {
   try {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
@@ -191,6 +201,8 @@ interface AppState {
   createConversation: (model?: string) => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
+  renameConversation: (id: string, title: string) => void;
+  togglePinConversation: (id: string) => void;
   loadMessages: (conversationId: string | null) => void;
   addMessage: (conversationId: string, message: ChatMessage) => void;
   updateLastAssistant: (
@@ -270,9 +282,7 @@ interface AppState {
 
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
-  const convList = Object.values(initial.conversations).sort(
-    (a, b) => b.updatedAt - a.updatedAt,
-  );
+  const convList = sortConversations(Object.values(initial.conversations));
 
   return {
     conversations: convList,
@@ -307,9 +317,7 @@ export const useAppStore = create<AppState>((set, get) => {
     loadConversations: () => {
       const store = loadConversations();
       set({
-        conversations: Object.values(store.conversations).sort(
-          (a, b) => b.updatedAt - a.updatedAt,
-        ),
+        conversations: sortConversations(Object.values(store.conversations)),
         activeId: store.activeId,
       });
     },
@@ -341,9 +349,7 @@ export const useAppStore = create<AppState>((set, get) => {
         };
         saveConversations(store);
         set({
-          conversations: Object.values(store.conversations).sort(
-            (a, b) => b.updatedAt - a.updatedAt,
-          ),
+          conversations: sortConversations(Object.values(store.conversations)),
         });
       } catch {
         // Overlay command unavailable (non-Tauri or no overlay data)
@@ -364,9 +370,7 @@ export const useAppStore = create<AppState>((set, get) => {
       store.activeId = conv.id;
       saveConversations(store);
       set({
-        conversations: Object.values(store.conversations).sort(
-          (a, b) => b.updatedAt - a.updatedAt,
-        ),
+        conversations: sortConversations(Object.values(store.conversations)),
         activeId: conv.id,
         messages: [],
       });
@@ -395,9 +399,7 @@ export const useAppStore = create<AppState>((set, get) => {
         store.activeId = remaining.length > 0 ? remaining[0] : null;
       }
       saveConversations(store);
-      const convList = Object.values(store.conversations).sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      );
+      const convList = sortConversations(Object.values(store.conversations));
       const activeConv = store.activeId
         ? store.conversations[store.activeId]
         : null;
@@ -406,6 +408,24 @@ export const useAppStore = create<AppState>((set, get) => {
         activeId: store.activeId,
         messages: activeConv ? activeConv.messages : [],
       });
+    },
+
+    renameConversation: (id: string, title: string) => {
+      const store = loadConversations();
+      const conv = store.conversations[id];
+      if (!conv) return;
+      conv.title = title.trim().slice(0, 120) || 'New chat';
+      saveConversations(store);
+      set({ conversations: sortConversations(Object.values(store.conversations)) });
+    },
+
+    togglePinConversation: (id: string) => {
+      const store = loadConversations();
+      const conv = store.conversations[id];
+      if (!conv) return;
+      conv.pinned = !conv.pinned;
+      saveConversations(store);
+      set({ conversations: sortConversations(Object.values(store.conversations)) });
     },
 
     loadMessages: (conversationId: string | null) => {
@@ -430,9 +450,7 @@ export const useAppStore = create<AppState>((set, get) => {
           (message.content.length > 50 ? '...' : '');
       }
       saveConversations(store);
-      const conversations = Object.values(store.conversations).sort(
-        (a, b) => b.updatedAt - a.updatedAt,
-      );
+      const conversations = sortConversations(Object.values(store.conversations));
       if (get().activeId === conversationId) {
         set({ messages: [...conv.messages], conversations });
       } else {
