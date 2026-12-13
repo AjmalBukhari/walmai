@@ -10,6 +10,7 @@ import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
 import { rehypeCitations } from '../../lib/rehype-citations';
+import { MarkdownLink } from '../MarkdownLink';
 import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
@@ -182,6 +183,8 @@ export function MessageBubble({ message, isLive = false }: Props) {
             components={{
               ...autoDirComponents,
               pre: CodeBlockPre,
+              // External links open in WalmAI's own browser — never outside.
+              a: MarkdownLink,
             }}
           >
             {cleanContent}

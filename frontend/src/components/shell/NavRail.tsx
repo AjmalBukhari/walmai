@@ -14,6 +14,7 @@ import {
   Cpu,
   Bot,
   ScanEye,
+  Globe,
   Database,
   FolderOpen,
   ScrollText,
@@ -42,6 +43,7 @@ const NAV_GROUPS: NavItem[][] = [
   [
     { path: '/voice', label: 'Voice Assistant', icon: AudioLines },
     { path: '/vision', label: 'Vision', icon: ScanEye },
+    { path: '/browser', label: 'Browser', icon: Globe },
     { path: '/models', label: 'AI Models', icon: Cpu },
     { path: '/agents', label: 'Agents', icon: Bot },
   ],

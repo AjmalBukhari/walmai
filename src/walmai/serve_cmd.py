@@ -230,6 +230,12 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     app.include_router(vision_router)
 
+    # Browser routes: WalmAI's own browser — web search + page browsing run
+    # through the Obscura headless engine, never an external browser.
+    from walmai.browser_routes import router as browser_router
+
+    app.include_router(browser_router)
+
     # Feature parity: mount OpenUltron's extended routes (managed agents,
     # templates, approvals, connectors, research, savings, speech health)
     # onto the OpenJarvis app. Fully optional — WalmAI runs without it.

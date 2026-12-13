@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Routes, Route } from 'react-router';
+import { Routes, Route, useNavigate } from 'react-router';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
 import { ChatPage } from './pages/ChatPage';
@@ -9,6 +9,7 @@ import { FilesPage } from './pages/FilesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { VisionPage } from './pages/VisionPage';
+import { BrowserPage } from './pages/BrowserPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
 import { TeamsPage } from './pages/TeamsPage';
 import { SkillsPage } from './pages/SkillsPage';
@@ -26,9 +27,18 @@ import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
+import { registerInAppBrowserNavigator } from './lib/in-app-browser';
 
 export default function App() {
+  const navigate = useNavigate();
   const [setupDone, setSetupDone] = useState(!isTauri());
+
+  // Product rule: WalmAI never launches an external browser. Every external
+  // link opened anywhere in the app routes into the in-app Browser page.
+  useEffect(() => {
+    registerInAppBrowserNavigator((url) => navigate(`/browser?url=${encodeURIComponent(url)}`));
+    return () => registerInAppBrowserNavigator(null);
+  }, [navigate]);
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
     // Only fire once per install — guard against setup screen re-appearing
@@ -255,6 +265,7 @@ export default function App() {
           <Route path="logs" element={<LogsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="vision" element={<VisionPage />} />
+          <Route path="browser" element={<BrowserPage />} />
           <Route path="workflows" element={<WorkflowsPage />} />
           <Route path="teams" element={<TeamsPage />} />
           <Route path="skills" element={<SkillsPage />} />

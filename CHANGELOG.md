@@ -3,6 +3,34 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.7.0] — 2026-12-13
+
+### Added
+- **Browser — WalmAI's own browser (Obscura engine)**: web search and page
+  browsing now run through [Obscura](https://github.com/h4ckf0r0day/obscura)
+  (Apache-2.0 Rust headless engine, real V8 + rendering) on the WalmAI
+  server — never through an external browser, on desktop or mobile. New
+  `/v1/walmai/browser/*` backend (`browser.py` + `browser_routes.py`):
+  on-demand engine download (~73 MB, SHA-256 verified against the release
+  checksums when available), Bing web search via engine-side JS extraction
+  with redirect-URL unwrapping, page fetch as engine-rendered
+  markdown/text/HTML, and engine screenshots. New **Browser page** (`/browser`)
+  with address bar (URL-or-search), back/forward history, search results
+  list, markdown reading view, raw-source toggle and screenshot button;
+  nav entries on the desktop rail and mobile bar.
+- **No external browser, ever**: external links inside chat messages now
+  open in the in-app Browser page (`MarkdownLink` + `in-app-browser.ts`),
+  on every platform.
+- Browser page fetching allows private/LAN addresses (user-driven browsing
+  of local servers is a first-class home-assistant use); the engine's own
+  SSRF guard still applies to everything else.
+
+### Notes
+- The Obscura engine binary is downloaded once, on demand, into
+  `~/.walmai/tools/obscura/` — no silent network access at startup.
+- Mobile uses the same server-side engine: the APK stays a thin client, so
+  one engine install serves desktop + phone.
+
 ## [0.6.0] — 2026-12-13
 
 ### Added
