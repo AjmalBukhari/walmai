@@ -8,6 +8,9 @@ import { ModelsPage } from './pages/ModelsPage';
 import { FilesPage } from './pages/FilesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
+import { TeamsPage } from './pages/TeamsPage';
+import { SkillsPage } from './pages/SkillsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { UltronPage } from './pages/UltronPage';
@@ -250,6 +253,9 @@ export default function App() {
           <Route path="activity" element={<LogsPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="agents" element={<AgentsPage />} />
+          <Route path="workflows" element={<WorkflowsPage />} />
+          <Route path="teams" element={<TeamsPage />} />
+          <Route path="skills" element={<SkillsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
         {/* Full-screen, outside the sidebar layout. */}

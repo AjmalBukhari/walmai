@@ -39,6 +39,17 @@ import {
   type MemoryStats,
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
+import { toast } from 'sonner';
+import {
+  fetchLlamaCpp,
+  setLlamaCpp,
+  fetchSystemInfo,
+  setSystemAccess,
+  takeScreenshot,
+  fetchAudit,
+  type SystemInfo,
+  type AuditEntry,
+} from '../lib/automation';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -287,6 +298,225 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: 'dark', label: 'Dark', icon: Moon },
   { value: 'system', label: 'System', icon: Monitor },
 ];
+
+// ---------------------------------------------------------------------------
+// WalmAI-owned endpoints (work on every platform — web, desktop, mobile)
+// ---------------------------------------------------------------------------
+
+const settingsInputStyle: React.CSSProperties = {
+  background: 'var(--color-bg-secondary)',
+  color: 'var(--color-text)',
+  border: '1px solid var(--color-border)',
+  borderRadius: 'var(--radius-md, 8px)',
+  padding: '0.375rem 0.625rem',
+  fontSize: '0.8125rem',
+  outline: 'none',
+  width: 260,
+};
+
+function LlamaCppEndpoint() {
+  const [host, setHost] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [keySet, setKeySet] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [loaded, setLoaded] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const s = await fetchLlamaCpp();
+      setHost(s.host);
+      setKeySet(s.api_key_set);
+    } catch {
+      /* offline — keep defaults */
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const save = async () => {
+    try {
+      const r = await setLlamaCpp({ host: host.trim(), api_key: apiKey.trim() });
+      setKeySet(r.api_key_set);
+      setApiKey('');
+      setMsg('Saved — restart the WalmAI server to use this endpoint.');
+      toast.success('llama.cpp endpoint saved');
+      await refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Save failed');
+      toast.error(err instanceof Error ? err.message : 'Save failed');
+    }
+  };
+
+  const clear = async () => {
+    try {
+      await setLlamaCpp({ clear: true });
+      setHost('');
+      setKeySet(false);
+      setMsg('Cleared — restart the WalmAI server to use engine defaults.');
+      toast.success('llama.cpp endpoint cleared');
+      await refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Clear failed');
+    }
+  };
+
+  return (
+    <>
+      <SettingRow
+        label="llama.cpp host"
+        description="Custom llama.cpp server URL (e.g. http://127.0.0.1:8080). Empty = engine default. Applies after restart."
+      >
+        <input
+          type="text"
+          value={host}
+          onChange={(e) => { setHost(e.target.value); setMsg(''); }}
+          placeholder="http://127.0.0.1:8080"
+          style={settingsInputStyle}
+        />
+      </SettingRow>
+      <SettingRow
+        label="API key"
+        description={keySet ? 'A key is stored — type a new one to replace it, or clear to remove.' : 'Bearer key for the endpoint (optional).'}
+      >
+        <input
+          type="password"
+          value={apiKey}
+          onChange={(e) => { setApiKey(e.target.value); setMsg(''); }}
+          placeholder={keySet ? '(stored — leave blank to keep)' : 'leave blank if none'}
+          style={settingsInputStyle}
+        />
+      </SettingRow>
+      <SettingRow label="" description={msg || (loaded ? 'Restart required after changes.' : 'loading…')}>
+        <div className="flex gap-2">
+          <button
+            onClick={() => void save()}
+            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+          >
+            Save endpoint
+          </button>
+          <button
+            onClick={() => void clear()}
+            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+          >
+            Clear
+          </button>
+        </div>
+      </SettingRow>
+    </>
+  );
+}
+
+function SystemAccessPanel() {
+  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [shot, setShot] = useState('');
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const sysInfo = await fetchSystemInfo();
+      setInfo(sysInfo);
+      setMsg('');
+      try {
+        setAudit(await fetchAudit(15));
+      } catch {
+        /* audit is best-effort */
+      }
+    } catch (err) {
+      setInfo(null);
+      setMsg(err instanceof Error ? err.message : 'Backend unreachable');
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const toggle = async (on: boolean) => {
+    setBusy('access');
+    try {
+      await setSystemAccess(on);
+      toast.success(on ? 'System access enabled — every action is audited.' : 'System access disabled.');
+      await refresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Toggle failed');
+      toast.error(err instanceof Error ? err.message : 'Toggle failed');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const capture = async () => {
+    setBusy('shot');
+    try {
+      const r = await takeScreenshot();
+      setShot(`data:${r.mime};base64,${r.data}`);
+      toast.success(`Screenshot captured (${Math.round(r.bytes / 1024)} KB)`);
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Screenshot failed');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const enabled = info?.access_enabled ?? false;
+
+  return (
+    <>
+      <SettingRow
+        label="System access"
+        description="Lets the assistant move the mouse, type and capture the screen (workflow 'system' steps). Off by default; every action is logged to ~/.walmai/system-audit.jsonl."
+      >
+        <button
+          onClick={() => void toggle(!enabled)}
+          disabled={busy === 'access' || !info}
+          className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+          style={{
+            background: enabled ? 'var(--color-error, #ef4444)' : 'var(--color-bg-secondary)',
+            color: enabled ? '#fff' : 'var(--color-text)',
+            border: '1px solid var(--color-border)',
+          }}
+        >
+          {busy === 'access' ? '…' : enabled ? 'Enabled — click to disable' : 'Disabled — click to enable'}
+        </button>
+      </SettingRow>
+      <SettingRow label="Screen capture" description={info ? `Platform: ${info.platform}${info.supported ? '' : ' (control unsupported here)'}` : msg}>
+        <div className="flex gap-2 items-center">
+          <button
+            onClick={() => void capture()}
+            disabled={!enabled || busy === 'shot'}
+            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+          >
+            {busy === 'shot' ? 'Capturing…' : 'Capture screenshot'}
+          </button>
+          {shot && (
+            <img src={shot} alt="Screenshot preview" style={{ maxHeight: 80, borderRadius: 6, border: '1px solid var(--color-border)' }} />
+          )}
+        </div>
+      </SettingRow>
+      <SettingRow label="Audit log" description={audit.length ? `${audit.length} recent action(s) — newest first` : 'No actions recorded yet.'}>
+        {audit.length > 0 && (
+          <div className="hud-mono flex flex-col gap-0.5" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', maxHeight: 120, overflowY: 'auto' }}>
+            {audit.map((e, i) => (
+              <div key={i} className="truncate">
+                {new Date(e.ts * 1000).toLocaleTimeString()} — <span style={{ color: 'var(--color-text-secondary)' }}>{e.action}</span> {e.detail}
+              </div>
+            ))}
+          </div>
+        )}
+      </SettingRow>
+    </>
+  );
+}
 
 export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
@@ -640,6 +870,16 @@ export function SettingsPage() {
                 Save inference source
               </button>
             </SettingRow>
+          </Section>
+
+          {/* Custom llama.cpp endpoint (WalmAI-owned, all platforms) */}
+          <Section title="Custom llama.cpp endpoint">
+            <LlamaCppEndpoint />
+          </Section>
+
+          {/* System access (opt-in, audited OS control) */}
+          <Section title="System access">
+            <SystemAccessPanel />
           </Section>
 
           {/* Models */}

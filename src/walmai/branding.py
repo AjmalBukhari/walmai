@@ -60,12 +60,12 @@ def validate_name(name: str) -> str:
         return DEFAULT_AI_NAME
     cleaned = re.sub(r"\s+", " ", cleaned)
     if len(cleaned) > 24:
-        raise ValueError("Naam zyada lamba hai (max 24 characters).")
+        raise ValueError("Name is too long (max 24 characters).")
     if not re.search(r"[A-Za-z]", cleaned):
         raise ValueError("Naam mein kam se kam ek letter hona chahiye.")
     if not re.fullmatch(r"[A-Za-z0-9_ \-]+", cleaned):
         raise ValueError(
-            "Naam mein sirf letters, numbers, space, '_' aur '-' allowed hain."
+            "Name may contain only letters, numbers, spaces, '_' and '-'."
         )
     return cleaned
 
@@ -95,27 +95,27 @@ def _case(spec: str, name: str) -> str:
 
 
 def ui_strings() -> dict[str, str]:
-    """All user-facing strings with the current AI name applied."""
+    """All user-facing strings with the current AI name applied (English)."""
     n = get_name()
     return {
         "name": n,
         "is_default_name": n == DEFAULT_AI_NAME,
-        "app_title": apply("WalmAI — {Name}, aapka personal AI"),
-        "greeting": apply("Namaste! Main {name} hoon. Bataiye kya madad karun?"),
+        "app_title": apply("WalmAI — {Name}, your personal AI"),
+        "greeting": apply("Hello! I am {name}. How can I help you today?"),
         "greeting_en": apply("Hello! I am {name}, your personal AI assistant."),
-        "first_run_prompt": apply("{Name} ka naam setup kar rahe hain..."),
-        "name_prompt": apply("Apne AI ka naam kya rakhein? (abhi: {name})"),
-        "name_saved": apply("{Name} set ho gaya! Ab har jagah sirf {name}."),
-        "tts_intro": apply("Main {name} hoon. Aapka personal AI assistant."),
-        "tts_listening": apply("Sun raha hoon..."),
-        "tts_thinking": apply("Soch raha hoon..."),
-        "placeholder": apply("{name} se baat karein..."),
+        "first_run_prompt": apply("Setting up your AI's name..."),
+        "name_prompt": apply("What should your AI be called? (current: {name})"),
+        "name_saved": apply("{Name} is set! From now on, everywhere: {name}."),
+        "tts_intro": apply("I am {name}, your personal AI assistant."),
+        "tts_listening": apply("Listening..."),
+        "tts_thinking": apply("Thinking..."),
+        "placeholder": apply("Talk to {name}..."),
         "sidebar_title": apply("{Name} Assistant"),
         "tray_tooltip": apply("{Name} — personal AI"),
         "orb_title": apply("{Name}"),
         "wake_phrase": apply("{name}"),
-        "status_running": apply("{name} chal raha hai"),
-        "status_stopped": apply("{name} band hai"),
+        "status_running": apply("{name} is running"),
+        "status_stopped": apply("{name} is stopped"),
     }
 
 
@@ -135,15 +135,38 @@ def branding_payload() -> dict:
 
 
 def persona_system_prompt() -> str:
-    """System prompt that gives the model its identity."""
+    """System prompt that gives the model its identity.
+
+    Activated skill-library documents (Walmind/caveman SKILL.md files) are
+    appended when the user activates them (Settings → Skills), so imported
+    skills genuinely shape the assistant's behaviour.
+    """
     n = get_name()
-    return (
+    base = (
         f"You are {n}, a personal AI assistant running locally on the user's own "
         "device. You are helpful, concise, and privacy-preserving. "
         f"When the user asks for your name, say you are {n}. "
-        "Answer in the same language the user writes in (Hindi/Urdu Roman script "
-        "or English, as they use)."
+        "Answer in the same language the user writes in."
     )
+    try:
+        from walmai import config as _config
+        from walmai import automation as _automation
+
+        extra = _automation.active_skills_prompt()
+        if extra:
+            base += extra
+        try:
+            cfg = _config.load_config()
+            if cfg.token_saver.caveman_mode:
+                base += (
+                    "\n\nToken-saving mode is on: answer in the shortest accurate "
+                    "form. No filler, no preamble, no repetition."
+                )
+        except Exception:
+            pass
+    except Exception:
+        pass  # persona must never break the server
+    return base
 
 
 def tts_line(text: str, *, name_it: bool = False) -> str:

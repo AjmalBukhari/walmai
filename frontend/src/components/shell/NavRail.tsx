@@ -19,6 +19,9 @@ import {
   Settings,
   ChevronsLeft,
   ChevronsRight,
+  Workflow,
+  Users,
+  Sparkles,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
 
@@ -39,6 +42,11 @@ const NAV_GROUPS: NavItem[][] = [
     { path: '/voice', label: 'Voice Assistant', icon: AudioLines },
     { path: '/models', label: 'AI Models', icon: Cpu },
     { path: '/agents', label: 'Agents', icon: Bot },
+  ],
+  [
+    { path: '/workflows', label: 'Workflows', icon: Workflow },
+    { path: '/teams', label: 'Teams', icon: Users },
+    { path: '/skills', label: 'Skills', icon: Sparkles },
   ],
   [
     { path: '/knowledge', label: 'Knowledge', icon: Database },

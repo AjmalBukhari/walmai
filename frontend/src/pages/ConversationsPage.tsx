@@ -175,11 +175,11 @@ export function ConversationsPage() {
           <div className="wm-card flex flex-col items-center gap-3 py-14 text-center">
             <MessageSquare size={28} style={{ color: 'var(--color-text-tertiary)' }} />
             <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-              {query ? 'No matching conversations' : 'Abhi koi conversation nahi hai.'}
+              {query ? 'No matching conversations' : 'No conversations yet.'}
             </div>
             {!query && (
               <button className="wm-btn wm-btn-primary" onClick={newChat}>
-                <Plus size={15} /> Pehli baat-cheet shuru karein
+                <Plus size={15} /> Start your first conversation
               </button>
             )}
           </div>

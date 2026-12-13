@@ -43,7 +43,7 @@ const FALLBACK_VOICES: VoiceOption[] = [
   { id: 'en-GB-SoniaNeural', locale: 'en-GB', gender: 'Female' },
 ];
 
-const SAMPLE_LINE = 'Namaste! Main {name} hoon. Bataiye kya madad karun?';
+const SAMPLE_LINE = 'Hello! I am {name}. How can I help you today?';
 
 // --------------------------------------------------------------------- gate
 
@@ -171,7 +171,7 @@ export function OnboardingFlow({ onDone }: { onDone: () => void }) {
   const saveName = useCallback(async (): Promise<boolean> => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setNameError('Naam khaali nahi ho sakta — ek naam chunein.');
+      setNameError('Name cannot be empty — choose a name.');
       return false;
     }
     setSavingName(true);
@@ -182,7 +182,7 @@ export function OnboardingFlow({ onDone }: { onDone: () => void }) {
       return true;
     } catch (err) {
       setSavingName(false);
-      setNameError(err instanceof Error ? err.message.replace(/^identity update failed:\s*\d*\s*/, '') : 'Save nahi ho paya');
+      setNameError(err instanceof Error ? err.message.replace(/^identity update failed:\s*\d*\s*/, '') : 'Could not save');
       return false;
     }
   }, [name]);
@@ -196,10 +196,10 @@ export function OnboardingFlow({ onDone }: { onDone: () => void }) {
       await identityStore.update({ voice, language, speed, theme });
       await speakLine(SAMPLE_LINE, false);
       if (audioEngine.getState() !== 'playing') {
-        setTestError('Awaaz play nahi hui — backend check karein.');
+        setTestError('Audio did not play — check the backend.');
       }
     } catch (err) {
-      setTestError(err instanceof Error ? err.message : 'Test fail hua');
+      setTestError(err instanceof Error ? err.message : 'Test failed');
     } finally {
       setTesting(false);
     }
@@ -226,10 +226,10 @@ export function OnboardingFlow({ onDone }: { onDone: () => void }) {
         const body = await res.json();
         setRow(0, {
           state: body.is_set ? 'done' : 'fail',
-          detail: body.is_set ? `"${body.name}" server par saved` : 'name set nahi hua',
+          detail: body.is_set ? `"${body.name}" saved on the server` : 'name was not set',
         });
       } catch {
-        setRow(0, { state: 'fail', detail: 'server reachable nahi' });
+        setRow(0, { state: 'fail', detail: 'server not reachable' });
       }
 
       // 2. Voice — synthesize a real sample and measure it.
@@ -262,7 +262,7 @@ export function OnboardingFlow({ onDone }: { onDone: () => void }) {
           detail: `TTS: ${body.tts_backend} · STT: ${body.stt_backend} · v${body.version}`,
         });
       } catch {
-        setRow(2, { state: 'fail', detail: 'engine info nahi mila' });
+        setRow(2, { state: 'fail', detail: 'engine info unavailable' });
       }
 
       if (!cancelled) setInitOrb('idle');
@@ -357,18 +357,18 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
         Walm<span style={{ color: 'var(--color-accent)' }}>AI</span>
       </h1>
       <p className="wm-onb-sub">
-        Aapka personal AI — <strong style={{ color: 'var(--color-text)' }}>aapke device par</strong>,{' '}
-        <strong style={{ color: 'var(--color-text)' }}>aapke naam se</strong>. Koi cloud dependency nahi, koi data
-        leak nahi.
+        Your personal AI — <strong style={{ color: 'var(--color-text)' }}>on your device</strong>,{' '}
+        <strong style={{ color: 'var(--color-text)' }}>in your name</strong>. No cloud dependency, no data
+        leak.
       </p>
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }} className="wm-anim-fade-up wm-anim-delay-1">
         <FeaturePill icon={<ShieldCheck size={14} />} label="Local-first brain" />
         <FeaturePill icon={<Mic size={14} />} label="Real voice in/out" />
-        <FeaturePill icon={<Sparkles size={14} />} label="Aapka naam, aapka AI" />
+        <FeaturePill icon={<Sparkles size={14} />} label="Your name, your AI" />
       </div>
       <div className="wm-onb-footer wm-anim-fade-up wm-anim-delay-2">
         <button className="wm-btn wm-btn-primary" onClick={onNext} style={{ minWidth: 200 }}>
-          Shuru karein <ArrowRight size={16} />
+          Get started <ArrowRight size={16} />
         </button>
       </div>
     </div>
@@ -409,21 +409,21 @@ function NameStep({
   return (
     <div className="wm-onb-step wm-anim-fade-up" key="name">
       <AIOrb size={110} state={name.trim() ? 'listening' : 'idle'} />
-      <h2 className="wm-onb-title">Apne AI ka naam kya rakhein?</h2>
+      <h2 className="wm-onb-title">What should your AI be called?</h2>
       <p className="wm-onb-sub">
-        Jo naam aap denge, wahi har jagah use hoga — chat, voice, greetings, tray. Badla ja sakta hai settings se.
+        The name you choose is used everywhere — chat, voice, greetings, tray. Change it anytime in settings.
       </p>
       <input
         ref={inputRef}
         className="wm-input wm-onb-name-input"
-        placeholder="NAAM LIKHEIN…"
+        placeholder="TYPE A NAME…"
         value={name}
         maxLength={24}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onContinue();
         }}
-        aria-label="AI ka naam"
+        aria-label="AI name"
       />
       <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'center' }}>
         {NAME_SUGGESTIONS.map((s) => (
@@ -440,8 +440,8 @@ function NameStep({
         <div className="wm-card wm-anim-fade-in" style={{ padding: '0.875rem 1.25rem', maxWidth: 420, width: '100%' }}>
           <div className="hud-label" style={{ marginBottom: 4 }}>Live preview</div>
           <div style={{ color: 'var(--color-text)', fontSize: '0.9375rem' }}>
-            Namaste! Main <strong style={{ color: 'var(--color-accent)' }}>{name.trim()}</strong> hoon. Bataiye kya madad
-            karun?
+            Hello! I am <strong style={{ color: 'var(--color-accent)' }}>{name.trim()}</strong>. How can I help
+            you today?
           </div>
         </div>
       )}
@@ -451,11 +451,11 @@ function NameStep({
         </div>
       )}
       <div className="wm-onb-footer">
-        <button className="wm-btn wm-btn-ghost" onClick={onBack} aria-label="Peeche">
+        <button className="wm-btn wm-btn-ghost" onClick={onBack} aria-label="Back">
           <ArrowLeft size={16} />
         </button>
         <button className="wm-btn wm-btn-primary" onClick={onContinue} disabled={saving || !name.trim()} style={{ flex: 1, maxWidth: 320 }}>
-          {saving ? <Loader2 size={16} className="animate-spin" /> : 'Aage badhein'} <ArrowRight size={16} />
+          {saving ? <Loader2 size={16} className="animate-spin" /> : 'Continue'} <ArrowRight size={16} />
         </button>
       </div>
     </div>
@@ -491,9 +491,9 @@ function PersonalizeStep(props: {
 
   return (
     <div className="wm-onb-step wm-anim-fade-up" key="personalize" style={{ justifyContent: 'flex-start', paddingTop: '2rem' }}>
-      <h2 className="wm-onb-title" style={{ fontSize: 'clamp(1.375rem, 4vw, 1.75rem)' }}>Apni awaaz chunein</h2>
+      <h2 className="wm-onb-title" style={{ fontSize: 'clamp(1.375rem, 4vw, 1.75rem)' }}>Choose your voice</h2>
       <p className="wm-onb-sub" style={{ marginBottom: 0 }}>
-        Voice, language, speed aur theme — sab badal sakte hain. Test se sun kar confirm karein.
+        Voice, language, speed and theme — all changeable. Test it to confirm.
       </p>
 
       {/* Voice */}
@@ -516,7 +516,7 @@ function PersonalizeStep(props: {
         >
           {voices.length === 0 && (
             <div style={{ padding: '0.75rem', color: 'var(--color-text-tertiary)', fontSize: '0.8125rem' }}>
-              {voicesSource === 'loading' ? 'Voices load ho rahi hain…' : 'Koi voice nahi mili'}
+              {voicesSource === 'loading' ? 'Loading voices…' : 'No voices found'}
             </div>
           )}
           {voices.map((v) => (
@@ -588,12 +588,12 @@ function PersonalizeStep(props: {
           <div role="alert" style={{ color: 'var(--color-error)', fontSize: '0.8125rem' }}>{testError}</div>
         )}
         <div className="wm-onb-footer" style={{ maxWidth: 460 }}>
-          <button className="wm-btn wm-btn-ghost" onClick={onBack} aria-label="Peeche">
+          <button className="wm-btn wm-btn-ghost" onClick={onBack} aria-label="Back">
             <ArrowLeft size={16} />
           </button>
           <button className="wm-btn wm-btn-ghost" onClick={onTest} disabled={testing} style={{ flex: 1 }}>
             {testing ? <Loader2 size={15} className="animate-spin" /> : <Volume2 size={15} />}
-            Awaaz test karein
+            Test voice
           </button>
           <button className="wm-btn wm-btn-primary" onClick={onContinue} style={{ flex: 1 }}>
             Initialize <ArrowRight size={16} />
@@ -636,7 +636,7 @@ function InitStep({
         <AIOrb size={170} state={orbState} />
       </div>
       <h2 className="wm-onb-title" style={{ fontSize: 'clamp(1.25rem, 4vw, 1.625rem)' }}>
-        {allDone ? 'Sab ready hai.' : 'Initialize ho raha hai…'}
+        {allDone ? 'All ready.' : 'Initializing…'}
       </h2>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', maxWidth: 420 }}>
         {rows.map((row, i) => (
@@ -659,11 +659,11 @@ function InitStep({
       </div>
       {allDone ? (
         <button className="wm-btn wm-btn-primary wm-anim-fade-up" onClick={onDone} style={{ minWidth: 240, marginTop: 4 }}>
-          <Sparkles size={16} /> {identity.name} shuru karein
+          <Sparkles size={16} /> Start with {identity.name}
         </button>
       ) : anyFail ? (
         <button className="wm-btn wm-btn-ghost" onClick={onRetry}>
-          Dobara check karein
+          Check again
         </button>
       ) : (
         <div className="hud-label" style={{ animation: 'wm-fade-in 300ms ease both' }}>please wait…</div>

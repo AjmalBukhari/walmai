@@ -59,7 +59,7 @@ def run_setup_cli(console=None, *, force: bool = False) -> str:
     )
     console.print()
     prompt = branding.apply(
-        "{Name} setup: apne AI ka naam kya rakhein?"
+        "{Name} setup: what should your AI be called?"
     )
     console.print(f"[bold cyan]{prompt}[/bold cyan]")
     console.print(
@@ -74,12 +74,12 @@ def run_setup_cli(console=None, *, force: bool = False) -> str:
     name = ""
     if questionary is not None:
         answer = questionary.text(
-            "AI ka naam:", default=DEFAULT_AI_NAME, validate=_validator
+            "AI name:", default=DEFAULT_AI_NAME, validate=_validator
         ).ask()
         name = answer or ""
     else:
         try:
-            name = input("AI ka naam > ").strip()
+            name = input("AI name > ").strip()
         except (EOFError, KeyboardInterrupt):
             name = ""
 
@@ -91,12 +91,12 @@ def run_setup_cli(console=None, *, force: bool = False) -> str:
     except ValueError as exc:
         console.print(f"[red]✗ {exc}[/red]")
         stored = branding.set_name(DEFAULT_AI_NAME)
-        console.print(f"[yellow]Default use kiya: {DEFAULT_AI_NAME}[/yellow]")
+        console.print(f"[yellow]Using default: {DEFAULT_AI_NAME}[/yellow]")
 
     console.print()
     console.print(
-        f"[bold green]✓ {branding.apply('{Name} set ho gaya!')}[/bold green] "
-        f"Ab har jagah sirf [bold]{stored}[/bold]."
+        f"[bold green]✓ {branding.apply('{Name} is set!')}[/bold green] "
+        f"From now on, everywhere: [bold]{stored}[/bold]."
     )
     console.print(
         branding.apply(branding.ui_strings()["greeting"]), style="dim"
@@ -122,7 +122,7 @@ def rename_cli(new_name: str, console=None) -> str:
     console = console or Console()
     stored = branding.set_name(new_name)
     console.print(
-        f"[bold green]✓[/bold green] {branding.apply('{Name} set ho gaya!')} "
-        f"Ab har jagah sirf [bold]{stored}[/bold]."
+        f"[bold green]✓[/bold green] {branding.apply('{Name} is set!')} "
+        f"From now on, everywhere: [bold]{stored}[/bold]."
     )
     return stored

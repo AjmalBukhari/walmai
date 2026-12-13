@@ -57,7 +57,7 @@ export function FilesPage() {
         setError('');
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'files load nahi ho paye');
+        setError(err instanceof Error ? err.message : 'Failed to load files');
         setFiles((prev) => prev ?? []);
       });
   }, []);
@@ -145,10 +145,10 @@ export function FilesPage() {
           >
             <FolderOpen size={28} style={{ color: 'var(--color-text-tertiary)' }} />
             <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-              Koi file nahi. Upload karein ya yahan drag & drop karein.
+              No files yet. Upload or drag & drop here.
             </div>
             <button className="wm-btn wm-btn-ghost" onClick={() => inputRef.current?.click()}>
-              <Upload size={15} /> Files chunein
+              <Upload size={15} /> Choose files
             </button>
           </div>
         ) : (
@@ -256,7 +256,7 @@ export function FilesPage() {
             })}
             {dragOver && (
               <div className="hud-label" style={{ textAlign: 'center', color: 'var(--color-accent)', padding: 8 }}>
-                files yahan drop karein…
+                Drop files here…
               </div>
             )}
           </div>

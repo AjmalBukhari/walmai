@@ -77,6 +77,42 @@ class ServerConfig:
 
 
 @dataclass
+class SystemConfig:
+    """OS-level control (mouse/keyboard/screen). Opt-in, audited."""
+
+    access_enabled: bool = False  # master switch for system control endpoints
+
+
+@dataclass
+class InferenceConfig:
+    """Custom inference endpoint overrides (llama.cpp first)."""
+
+    llamacpp_host: str = ""  # custom llama.cpp base URL ("" = engine default)
+    llamacpp_api_key: str = ""  # Bearer key for the llama.cpp endpoint
+
+
+@dataclass
+class SkillsConfig:
+    """SKILL.md library roots + user-activated skills.
+
+    ``library_dirs`` holds extra roots scanned by the skills library (the
+    Walmind-Chat library, caveman skills, anything the user points at).
+    ``active`` lists skill names whose content is injected into the persona.
+    """
+
+    library_dirs: list[str] = field(default_factory=list)
+    active: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TokenSaverConfig:
+    """Token-saving integrations (RTK / caveman-style voice)."""
+
+    rtk_enabled: bool = False
+    caveman_mode: bool = False
+
+
+@dataclass
 class WalmAIConfig:
     ai_name: str | None = None  # None => first-run setup required
     name_locked: bool = False  # user confirmed the name on purpose
@@ -84,6 +120,10 @@ class WalmAIConfig:
     voice: VoiceConfig = field(default_factory=VoiceConfig)
     desktop: DesktopConfig = field(default_factory=DesktopConfig)
     server: ServerConfig = field(default_factory=ServerConfig)
+    system: SystemConfig = field(default_factory=SystemConfig)
+    inference: InferenceConfig = field(default_factory=InferenceConfig)
+    skills: SkillsConfig = field(default_factory=SkillsConfig)
+    token_saver: TokenSaverConfig = field(default_factory=TokenSaverConfig)
 
 
 def _default_document() -> tomlkit.TOMLDocument:
@@ -122,6 +162,29 @@ def _default_document() -> tomlkit.TOMLDocument:
     server.add("port", 8000)
     server.add("hud_port", 5173)
     doc.add("server", server)
+
+    system = tomlkit.table()
+    system.add(tomlkit.comment("master switch for OS control (mouse/keyboard/screen); opt-in, audited"))
+    system.add("access_enabled", False)
+    doc.add("system", system)
+
+    inference = tomlkit.table()
+    inference.add(tomlkit.comment("custom llama.cpp endpoint (host + Bearer API key); empty = engine default"))
+    inference.add("llamacpp_host", "")
+    inference.add("llamacpp_api_key", "")
+    doc.add("inference", inference)
+
+    skills = tomlkit.table()
+    skills.add(tomlkit.comment("extra SKILL.md library roots scanned by the skills library"))
+    skills.add("library_dirs", tomlkit.array())
+    skills.add(tomlkit.comment("skill names activated into the persona system prompt"))
+    skills.add("active", tomlkit.array())
+    doc.add("skills", skills)
+
+    token_saver = tomlkit.table()
+    token_saver.add("rtk_enabled", False)
+    token_saver.add("caveman_mode", False)
+    doc.add("token_saver", token_saver)
     return doc
 
 
@@ -184,9 +247,42 @@ def load_config() -> WalmAIConfig:
                 hud_port=int(server_tbl.get("hud_port", server.hud_port)),
             )
 
+        system = SystemConfig()
+        system_tbl = raw.get("system", None)
+        if system_tbl is not None:
+            system = SystemConfig(access_enabled=bool(system_tbl.get("access_enabled", False)))
+
+        inference = InferenceConfig()
+        inference_tbl = raw.get("inference", None)
+        if inference_tbl is not None:
+            inference = InferenceConfig(
+                llamacpp_host=str(inference_tbl.get("llamacpp_host", "")),
+                llamacpp_api_key=str(inference_tbl.get("llamacpp_api_key", "")),
+            )
+
+        skills = SkillsConfig()
+        skills_tbl = raw.get("skills", None)
+        if skills_tbl is not None:
+            lib_dirs = skills_tbl.get("library_dirs", None)
+            active = skills_tbl.get("active", None)
+            skills = SkillsConfig(
+                library_dirs=[str(d) for d in lib_dirs] if lib_dirs is not None else [],
+                active=[str(s) for s in active] if active is not None else [],
+            )
+
+        token_saver = TokenSaverConfig()
+        ts_tbl = raw.get("token_saver", None)
+        if ts_tbl is not None:
+            token_saver = TokenSaverConfig(
+                rtk_enabled=bool(ts_tbl.get("rtk_enabled", False)),
+                caveman_mode=bool(ts_tbl.get("caveman_mode", False)),
+            )
+
         return WalmAIConfig(
             ai_name=ai_name, name_locked=name_locked, theme=theme,
             voice=voice, desktop=desktop, server=server,
+            system=system, inference=inference, skills=skills,
+            token_saver=token_saver,
         )
 
 
@@ -235,6 +331,28 @@ def save_config(cfg: WalmAIConfig) -> None:
         server_tbl["host"] = cfg.server.host
         server_tbl["port"] = cfg.server.port
         server_tbl["hud_port"] = cfg.server.hud_port
+
+        if "system" not in doc:
+            doc.add("system", tomlkit.table())
+        doc["system"]["access_enabled"] = cfg.system.access_enabled
+
+        if "inference" not in doc:
+            doc.add("inference", tomlkit.table())
+        inf_tbl = doc["inference"]
+        inf_tbl["llamacpp_host"] = cfg.inference.llamacpp_host
+        inf_tbl["llamacpp_api_key"] = cfg.inference.llamacpp_api_key
+
+        if "skills" not in doc:
+            doc.add("skills", tomlkit.table())
+        sk_tbl = doc["skills"]
+        sk_tbl["library_dirs"] = list(cfg.skills.library_dirs)
+        sk_tbl["active"] = list(cfg.skills.active)
+
+        if "token_saver" not in doc:
+            doc.add("token_saver", tomlkit.table())
+        ts_tbl = doc["token_saver"]
+        ts_tbl["rtk_enabled"] = cfg.token_saver.rtk_enabled
+        ts_tbl["caveman_mode"] = cfg.token_saver.caveman_mode
 
         tmp = path.with_suffix(".toml.tmp")
         tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")

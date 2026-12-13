@@ -18,6 +18,9 @@ import {
   ScrollText,
   PlusSquare,
   Loader2,
+  Workflow,
+  Users,
+  Sparkles,
 } from 'lucide-react';
 import { AIOrb } from '../components/orb/AIOrb';
 import { AudioVisualizer } from '../components/audio/AudioVisualizer';
@@ -84,6 +87,9 @@ export function HomePage() {
     { label: 'Voice assistant', icon: AudioLines, onClick: () => navigate('/voice') },
     { label: 'Conversations', icon: MessagesSquare, onClick: () => navigate('/conversations') },
     { label: 'AI models', icon: Cpu, onClick: () => navigate('/models') },
+    { label: 'Workflows', icon: Workflow, onClick: () => navigate('/workflows') },
+    { label: 'Teams', icon: Users, onClick: () => navigate('/teams') },
+    { label: 'Skills', icon: Sparkles, onClick: () => navigate('/skills') },
     { label: 'Knowledge', icon: Database, onClick: () => navigate('/knowledge') },
     { label: 'Activity', icon: ScrollText, onClick: () => navigate('/activity') },
   ];
@@ -110,10 +116,10 @@ export function HomePage() {
             className="wm-onb-title"
             style={{ fontSize: 'clamp(1.375rem, 4vw, 1.875rem)' }}
           >
-            Namaste! Main <span style={{ color: 'var(--color-accent)' }}>{identity.name}</span> hoon.
+            Hello! I am <span style={{ color: 'var(--color-accent)' }}>{identity.name}</span>.
           </h1>
           <p className="wm-onb-sub" style={{ margin: '0.375rem auto 0' }}>
-            Bataiye kya madad karun?
+            How can I help you today?
           </p>
         </div>
 
@@ -132,7 +138,7 @@ export function HomePage() {
                   submit();
                 }
               }}
-              placeholder={`${identity.name} se kuch bhi poochein…`}
+              placeholder={`Ask ${identity.name} anything…`}
               rows={1}
               aria-label="Command"
               style={{
@@ -181,7 +187,7 @@ export function HomePage() {
             </div>
           )}
           <div className="flex items-center justify-between px-1" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)' }}>
-            <span className="hud-mono">Enter — bhejein · Shift+Enter — nayi line</span>
+            <span className="hud-mono">Enter — send · Shift+Enter — new line</span>
             <span className="hud-mono hidden sm:block">Ctrl+K — command palette</span>
           </div>
         </div>

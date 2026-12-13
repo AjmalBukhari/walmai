@@ -50,8 +50,8 @@ def _resolve_engine(console):
     resolved = get_engine(oj_config)
     if resolved is None:
         console.print(
-            "[red bold]Koi inference engine available nahi![/red bold]\n"
-            "  llama.cpp / Ollama / vLLM chalayein, ya cloud keys set karein."
+            "[red bold]No inference engine available![/red bold]\n"
+            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys."
         )
         sys.exit(1)
     engine_name, engine = resolved
@@ -77,7 +77,7 @@ def chat_loop(console, engine, model, oj_config, *, voice_mode: bool = False) ->
     name = branding.get_name()
     console.print(
         f"[bold red]{name}[/bold red] — {branding.ui_strings()['greeting_en']}\n"
-        "[dim]/quit exit · /name <naam> rename · /help[/dim]\n"
+        "[dim]/quit exit · /name <name> rename · /help[/dim]\n"
     )
     history: list[dict] = []
     system = {"role": "system", "content": branding.persona_system_prompt()}
@@ -85,14 +85,14 @@ def chat_loop(console, engine, model, oj_config, *, voice_mode: bool = False) ->
     while True:
         try:
             if voice_mode:
-                console.print("[green]Bolien... (mic sun raha hai)[/green]")
+                console.print("[green]Speak... (listening)[/green]")
                 audio, sr = voice_mod.record_until_silence()
                 user_text = voice_mod.transcribe(audio, sr)
                 if not user_text:
                     continue
-                console.print(f"[bold]Aap:[/bold] {user_text}")
+                console.print(f"[bold]You:[/bold] {user_text}")
             else:
-                user_text = console.input("[bold cyan>Aap >[/bold cyan] ").strip()
+                user_text = console.input("[bold cyan>You >[/bold cyan] ").strip()
         except (EOFError, KeyboardInterrupt):
             console.print()
             break
@@ -102,7 +102,7 @@ def chat_loop(console, engine, model, oj_config, *, voice_mode: bool = False) ->
         if low in ("/quit", "/exit"):
             break
         if low == "/help":
-            console.print("/quit · /exit · /name <naam> · /history · /clear")
+            console.print("/quit · /exit · /name <name> · /history · /clear")
             continue
         if low.startswith("/name"):
             parts = user_text.split(maxsplit=1)
@@ -111,7 +111,7 @@ def chat_loop(console, engine, model, oj_config, *, voice_mode: bool = False) ->
 
                 namesetup.rename_cli(parts[1], console)
             else:
-                console.print(f"Current naam: [bold]{name}[/bold]")
+                console.print(f"Current name: [bold]{name}[/bold]")
             continue
         if low == "/clear":
             history.clear()
@@ -156,9 +156,9 @@ def _voice_chat(console) -> None:
     from walmai import branding, voice as voice_mod
 
     _ensure_name(console)
-    console.print(f"[bold]{branding.get_name()} voice mode[/bold] — Enter dabayein aur bolein.")
+    console.print(f"[bold]{branding.get_name()} voice mode[/bold] — press Enter and speak.")
     if not voice_mod.wake_word_available():
-        console.print("[dim]Tip: pip install walmai[wakeword] se wake-word mode mil sakta hai.[/dim]")
+        console.print("[dim]Tip: pip install walmai[wakeword] for wake-word mode.[/dim]")
     engine_name, engine, model, oj_config = _resolve_engine(console)
     console.print(f"[dim]Engine: {engine_name} · Model: {model}[/dim]")
     try:
@@ -203,7 +203,7 @@ def _pid_alive(pid: int) -> bool:
 def _start_daemon(console, port: int | None = None) -> int:
     state = _server_state()
     if state and _pid_alive(state.get("pid", -1)):
-        console.print(f"[yellow]WalmAI server pehle se chal raha hai (PID {state['pid']}).[/yellow]")
+        console.print(f"[yellow]WalmAI server is already running (PID {state['pid']}).[/yellow]")
         return state["port"]
     from walmai.config import load_config
 
@@ -223,18 +223,18 @@ def _start_daemon(console, port: int | None = None) -> int:
         state = _server_state()
         if state and _pid_alive(state.get("pid", -1)):
             console.print(
-                f"[green]✓ WalmAI server chal raha hai[/green] — "
+                f"[green]✓ WalmAI server running[/green] — "
                 f"http://{state['host']}:{state['port']} (PID {state['pid']}, AI: {state.get('ai_name')})"
             )
             return state["port"]
-    console.print("[red]Server start nahi hua — logs: ~/.walmai/desktop-services.log[/red]")
+    console.print("[red]Server failed to start — logs: ~/.walmai/desktop-services.log[/red]")
     sys.exit(1)
 
 
 def _stop_daemon(console) -> None:
     state = _server_state()
     if not state or not _pid_alive(state.get("pid", -1)):
-        console.print("[yellow]WalmAI server already band hai.[/yellow]")
+        console.print("[yellow]WalmAI server is already stopped.[/yellow]")
         return
     import subprocess
 
@@ -243,7 +243,7 @@ def _stop_daemon(console) -> None:
                        check=False, creationflags=0x08000000 if os.name == "nt" else 0)
     except Exception:
         pass
-    console.print("[green]✓ WalmAI server band kar diya.[/green]")
+    console.print("[green]✓ WalmAI server stopped.[/green]")
 
 
 # ---------------------------------------------------------------------------
@@ -262,13 +262,13 @@ def build_cli():
     @click.group(invoke_without_command=True)
     @click.pass_context
     def cli(ctx):
-        """WalmAI — aapka personal AI, aapke device par, aapke naam se."""
+        """WalmAI — your personal AI, on your device, in your name."""
         if ctx.invoked_subcommand is None:
             _text_chat(_console())
 
     @cli.command()
     def setup():
-        """AI ka naam set karein (first-run WalmAI flow)."""
+        """Set the AI name (first-run WalmAI flow)."""
         from walmai import namesetup
 
         namesetup.run_setup_cli(_console(), force=True)
@@ -276,7 +276,7 @@ def build_cli():
     @cli.command(context_settings=dict(ignore_unknown_options=True))
     @click.argument("new_name", required=False)
     def name(new_name):
-        """AI ka naam badlein: walmai name "Jarivs"."""
+        """Rename the AI: walmai name "Jarivs"."""
         from walmai import namesetup
 
         console = _console()
@@ -292,14 +292,14 @@ def build_cli():
 
     @cli.command()
     def voice():
-        """Voice chat: bolein, jawab sunen."""
+        """Voice chat: speak and listen."""
         _voice_chat(_console())
 
     @cli.command("voice-backend")
     @click.argument("tts", required=False)
     @click.option("--stt", "stt_backend", default=None)
     def voice_backend(tts, stt_backend):
-        """Voice engine backend set karein: walmai voice-backend voicestudio|edge|auto --stt faster-whisper|voicestudio."""
+        """Set the voice engine backend: walmai voice-backend voicestudio|edge|auto --stt faster-whisper|voicestudio."""
         from walmai.config import load_config, save_config
 
         cfg = load_config()
@@ -326,7 +326,7 @@ def build_cli():
                     f"TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}"
                 )
             else:
-                console.print("[yellow]VoiceStudio reachable nahi — built-in engines fallback use honge[/yellow]")
+                console.print("[yellow]VoiceStudio not reachable — falling back to built-in engines[/yellow]")
 
     @cli.command()
     @click.option("--port", default=None, type=int)
@@ -344,27 +344,27 @@ def build_cli():
 
     @cli.command()
     def stop():
-        """Server band karein."""
+        """Stop the server."""
         _stop_daemon(_console())
 
     @cli.command()
     def status():
-        """Server status dikhayein."""
+        """Show server status."""
         console = _console()
         state = _server_state()
         if state and _pid_alive(state.get("pid", -1)):
             from walmai import branding
 
             console.print(
-                f"[green]✓ {branding.get_name()} server chal raha hai[/green] "
+                f"[green]✓ {branding.get_name()} server running[/green] "
                 f"(PID {state['pid']}) — http://{state['host']}:{state['port']}"
             )
         else:
-            console.print("[yellow]WalmAI server band hai. Shuru karne ke liye: walmai start[/yellow]")
+            console.print("[yellow]WalmAI server is stopped. Start it with: walmai start[/yellow]")
 
     @cli.command()
     def restart():
-        """Server restart karein."""
+        """Restart the server."""
         _stop_daemon(_console())
         time.sleep(1)
         _start_daemon(_console())
@@ -372,7 +372,7 @@ def build_cli():
     @cli.command()
     @click.option("--no-browser", is_flag=True)
     def gui(no_browser):
-        """Desktop shell + HUD browser mein kholein."""
+        """Open the desktop shell + HUD in the browser."""
         from walmai import desktop
 
         if no_browser:
@@ -382,13 +382,13 @@ def build_cli():
 
     @cli.command()
     def doctor():
-        """Health checks: naam, engine, voice, frontend, server."""
+        """Health checks: name, engine, voice, frontend, server."""
         console = _console()
         rows = []
         # name
         from walmai import branding
 
-        rows.append(("AI naam", branding.get_name() if branding.is_setup() else "[yellow]setup pending — walmai setup[/yellow]"))
+        rows.append(("AI name", branding.get_name() if branding.is_setup() else "[yellow]setup pending — walmai setup[/yellow]"))
         # python/node
         rows.append(("Python", sys.version.split()[0]))
         import shutil
@@ -401,7 +401,7 @@ def build_cli():
             engine_name, _engine, model, _cfg = _resolve_engine(console)
             rows.append(("Engine", f"[green]{engine_name}[/green] · model: {model}"))
         except SystemExit:
-            rows.append(("Engine", "[red]koi engine available nahi[/red]"))
+            rows.append(("Engine", "[red]no engine available[/red]"))
         # voice
         from walmai import voice as voice_mod
 
@@ -421,13 +421,13 @@ def build_cli():
             rows.append(("OpenUltron routes", f"[green]{len(report['mounted'])} group(s) mounted[/green] (managed-agents, approvals, connectors, research, …)"))
         else:
             src = ultron_mount.find_ultron_src()
-            rows.append(("OpenUltron routes", "[dim]not mounted — OpenUltron checkout nahi mila (WALMAI_ULTRON_SRC set karein)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
+            rows.append(("OpenUltron routes", "[dim]not mounted — OpenUltron checkout not found (set WALMAI_ULTRON_SRC)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
         if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
             vs = voice_mod.voicestudio_status()
             if vs.get("reachable"):
                 rows.append(("VoiceStudio", f"[green]reachable[/green] {vs['url']} — TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}"))
             else:
-                rows.append(("VoiceStudio", f"[yellow]not reachable[/yellow] ({vs.get('url')}) — built-in engines use ho rahe hain"))
+                rows.append(("VoiceStudio", f"[yellow]not reachable[/yellow] ({vs.get('url')}) — using built-in engines"))
         # frontend
         from walmai import services
 
@@ -437,7 +437,7 @@ def build_cli():
         if state and _pid_alive(state.get("pid", -1)):
             rows.append(("Server", f"[green]running[/green] PID {state['pid']} — http://{state['host']}:{state['port']}"))
         else:
-            rows.append(("Server", "[dim]band (walmai start)[/dim]"))
+            rows.append(("Server", "[dim]stopped (walmai start)[/dim]"))
 
         from rich.table import Table
 
@@ -464,15 +464,15 @@ def build_cli():
         from walmai import voice as voice_mod
 
         console = _console()
-        console.print("[green]Boliye...[/green]")
+        console.print("[green]Speak...[/green]")
         audio, sr = voice_mod.record_until_silence()
         text = voice_mod.transcribe(audio, sr)
-        console.print(f"[bold]Aap ne kaha:[/bold] {text or '(kuch sunai nahi diya)'}")
+        console.print(f"[bold]You said:[/bold] {text or '(nothing heard)'}")
 
     @cli.command()
     @click.argument("state", required=False)
     def lan(state):
-        """Phone app ke liye server ko LAN par expose karein: walmai lan on|off."""
+        """Expose the server on the LAN for the phone app: walmai lan on|off."""
         import socket
 
         from walmai.config import load_config, save_config
@@ -499,16 +499,16 @@ def build_cli():
             except OSError:
                 pass
             click.echo(
-                f"Phone ab is address se connect karega: http://{ip}:{cfg.server.port}\n"
-                "(Windows Firewall par Python ke liye inbound allow karein, phir "
-                "'walmai restart' se server LAN par bind hoga)"
+                f"The phone app will connect at: http://{ip}:{cfg.server.port}\n"
+                "(Allow inbound for Python in the Windows Firewall, then "
+                "'walmai restart' to bind the server on the LAN)"
             )
         else:
-            click.echo("Server sirf is machine par reachable hai (127.0.0.1).")
+            click.echo("Server is reachable only from this machine (127.0.0.1).")
 
     @cli.command()
     def version():
-        """Version dikhayein."""
+        """Show version."""
         from walmai import __version__
 
         click.echo(f"walmai {__version__}")

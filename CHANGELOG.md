@@ -3,6 +3,35 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.4.0] — 2026-12-13
+
+### Added
+- **Automation workflows**: user-creatable sequential pipelines (ai / tool /
+  wait / system / condition steps) with JSON stores under
+  `~/.walmai/automation/`, run history in `runs.jsonl`, and a full
+  Workflows page (editor, run-with-context, step-by-step results).
+- **Teams**: role-pipeline teams — every role runs through the real engine
+  and sees all earlier roles' outputs (drafter → reviewer → polisher).
+- **Schedules**: real OpenJarvis TaskScheduler-backed recurring/interval/once
+  prompts with pause / resume / cancel / run-now and per-task run logs.
+- **Skills hub**: installed OpenJarvis TOML manifests (create, run through the
+  real ToolExecutor, delete) plus a scanned **skill library** — 4,692+
+  SKILL.md packages (walmai-models + caveman) auto-seeded and searchable.
+  Activated skills are injected into the persona system prompt.
+- **System access (opt-in, audited)**: master switch in Settings; real
+  mouse move/click/scroll, keyboard typing via Win32 SendInput, real screen
+  capture; every action appended to `~/.walmai/system-audit.jsonl`.
+- **Custom llama.cpp endpoint**: host + API key fields in Settings, mirrored
+  into the engine config, honest "restart required" banner.
+- **External skill sources flowed in permanently**: caveman and rtk cloned
+  and imported; walmai-models skills discovered natively by the SkillManager.
+- New nav group (Workflows / Teams / Skills), English everywhere in the UI.
+
+### Changed
+- All frontend display strings converted to English (Onboarding, Files,
+  Conversations, Identity, Ultron voice-detection regex kept functional).
+- Backend CLI and serve messages fully English.
+
 ## [0.3.0] — 2026-12-13
 
 ### Added

@@ -101,8 +101,8 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
             namesetup.setup_from_env()
             if not branding.is_setup():
                 console.print(
-                    "[yellow]AI name set nahi hai — default 'WalmAI' use ho raha hai. "
-                    "Naam set karne ke liye: walmai name \"<naam>\"[/yellow]"
+                    "[yellow]No AI name set yet — using the default 'WalmAI'. "
+                    'To pick a name: walmai name "<name>"[/yellow]'
                 )
 
     # ---- 2. OpenJarvis brain config + persona ----------------------------
@@ -115,6 +115,17 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
         console.print(f"[dim]persona inject skip: {exc}[/dim]")
 
     # ---- 3. Engine resolution (OpenJarvis discovery + fallback) -----------
+    # WalmAI inference overrides: a user-set custom llama.cpp host/key must be
+    # visible BEFORE the engine is constructed (engines read host+key at init).
+    wcfg_inference = wcfg.inference
+    if wcfg_inference.llamacpp_api_key:
+        os.environ.setdefault("LLAMACPP_API_KEY", wcfg_inference.llamacpp_api_key)
+    if wcfg_inference.llamacpp_host:
+        try:
+            oj_config.engine.llamacpp.host = wcfg_inference.llamacpp_host
+        except Exception:
+            pass  # config shape unexpected; the OJ config file mirror still applies
+
     from openjarvis.engine import get_engine
     from openjarvis.intelligence import register_builtin_models
 
@@ -122,9 +133,9 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     resolved = get_engine(oj_config)
     if resolved is None:
         console.print(
-            "[red bold]Koi inference engine available nahi![/red bold]\n"
-            "  llama.cpp / Ollama / vLLM chalayein, ya cloud keys set karein.\n"
-            "  Detail: walmai doctor"
+            "[red bold]No inference engine available![/red bold]\n"
+            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
+            "  Details: walmai doctor"
         )
         sys.exit(1)
     engine_name, engine = resolved
@@ -137,12 +148,18 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     if available and model_name and model_name not in available:
         # Configured model missing on this engine — fall back to something real.
         console.print(
-            f"[yellow]Model '{model_name}' engine par nahi mila; '{available[0]}' use ho raha hai.[/yellow]"
+            f"[yellow]Model '{model_name}' not found on the engine; using '{available[0]}'.[/yellow]"
         )
         model_name = available[0]
     if not model_name and available:
         model_name = available[0]
     model_name = model_name or engine_name
+
+    # Automation core: bridge the live engine into workflows/teams/schedules,
+    # then start the real OpenJarvis TaskScheduler (once/interval/cron).
+    from walmai import automation
+
+    automation.init(engine, model_name)
 
     # ---- 4. FastAPI app: OpenJarvis create_app + WalmAI router -----------
     from openjarvis.server.app import create_app
@@ -184,6 +201,13 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     app.include_router(router)
 
+    # Automation routes: workflows, teams, schedules, skills, system access,
+    # custom inference endpoint — all real, all under /v1/walmai/*.
+    from walmai.automation_routes import router as automation_router
+
+    app.include_router(automation_router)
+    automation.start_scheduler()
+
     # Feature parity: mount OpenUltron's extended routes (managed agents,
     # templates, approvals, connectors, research, savings, speech health)
     # onto the OpenJarvis app. Fully optional — WalmAI runs without it.
@@ -208,7 +232,7 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     if _port_open(bind_port, bind_host) and not _is_walmai(bind_port):
         chosen = _find_free_port(bind_port, bind_host)
         console.print(
-            f"[yellow]Port {bind_port} pehle se used hai — WalmAI API {chosen} chal raha hai.[/yellow]"
+            f"[yellow]Port {bind_port} is already in use — WalmAI API running on {chosen}.[/yellow]"
         )
         bind_port = chosen
 

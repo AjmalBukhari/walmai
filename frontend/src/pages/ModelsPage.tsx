@@ -33,7 +33,7 @@ export function ModelsPage() {
         setModels(list);
         toast.success(`${list.length} models available`);
       })
-      .catch(() => toast.error('Models load nahi ho paye — backend check karein'))
+      .catch(() => toast.error('Failed to load models — check the backend'))
       .finally(() => setModelsLoading(false));
   };
 
@@ -73,16 +73,16 @@ export function ModelsPage() {
         {modelsLoading && models.length === 0 ? (
           <div className="flex flex-col items-center gap-3 py-16">
             <Loader2 size={24} className="animate-spin" style={{ color: 'var(--color-accent)' }} />
-            <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-tertiary)' }}>Engine se models aa rahe hain…</span>
+            <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-tertiary)' }}>Loading models from the engine…</span>
           </div>
         ) : filtered.length === 0 ? (
           <div className="wm-card flex flex-col items-center gap-3 py-14 text-center">
             <Cpu size={28} style={{ color: 'var(--color-text-tertiary)' }} />
             <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
-              {query ? 'No matching models' : 'Koi model available nahi — engine offline ho sakta hai.'}
+              {query ? 'No matching models' : 'No models available — the engine may be offline.'}
             </div>
             <button className="wm-btn wm-btn-ghost" onClick={refresh}>
-              <RefreshCw size={15} /> Dobara try karein
+              <RefreshCw size={15} /> Try again
             </button>
           </div>
         ) : (

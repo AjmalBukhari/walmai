@@ -73,9 +73,9 @@ export function IdentityPanel() {
     setNameSaving(true);
     try {
       await identityStore.update({ name: trimmed });
-      toast.success(`Ab har jagah sirf ${trimmed}.`);
+      toast.success(`Now everywhere: ${trimmed}.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Naam save nahi hua');
+      toast.error(err instanceof Error ? err.message : 'Name was not saved');
       setName(identity.name);
     } finally {
       setNameSaving(false);
@@ -88,7 +88,7 @@ export function IdentityPanel() {
       try {
         await identityStore.update({ theme });
       } catch {
-        toast.error('Theme server par sync nahi hui');
+        toast.error('Theme did not sync to the server');
       }
     },
     [updateSettings],
@@ -101,10 +101,10 @@ export function IdentityPanel() {
           Assistant Identity
         </h3>
         <p className="text-xs mb-2" style={{ color: 'var(--color-text-tertiary)' }}>
-          Aapke AI ka naam, awaaz aur speed — server par save, har device/jagah apply.
+          Your AI's name, voice and speed — saved on the server, applied on every device.
         </p>
 
-        <Row label="AI naam" description="Yahi naam chat, voice, greetings mein use hota hai">
+        <Row label="AI name" description="This name is used across chat, voice and greetings">
           <div className="flex items-center gap-1.5">
             <input
               className="wm-input"
@@ -136,7 +136,7 @@ export function IdentityPanel() {
                 try {
                   await identityStore.update({ voice: e.target.value });
                 } catch {
-                  toast.error('Voice save nahi hui');
+                  toast.error('Voice was not saved');
                 }
               }}
               aria-label="TTS voice"
@@ -172,7 +172,7 @@ export function IdentityPanel() {
               try {
                 await identityStore.update({ language: e.target.value });
               } catch {
-                toast.error('Language save nahi hui');
+                toast.error('Language was not saved');
               }
             }}
             aria-label="STT language"
@@ -205,7 +205,7 @@ export function IdentityPanel() {
           </div>
         </Row>
 
-        <Row label="Theme" description="identity theme — poori app follow karti hai">
+        <Row label="Theme" description="identity theme — the whole app follows it">
           <div className="wm-seg-control" role="group" aria-label="Theme">
             {(['dark', 'light', 'system'] as const).map((t) => (
               <button
@@ -220,7 +220,7 @@ export function IdentityPanel() {
           </div>
         </Row>
 
-        <Row label="Onboarding" description="poora first-run flow dobara chalaen (naam, voice, theme)">
+        <Row label="Onboarding" description="re-run the first-run flow (name, voice, theme)">
           <button className="wm-btn wm-btn-ghost" style={{ padding: '0.375rem 0.75rem', fontSize: '0.75rem' }} onClick={() => setRerunOnb(true)}>
             <RotateCcw size={13} /> Re-run
           </button>
