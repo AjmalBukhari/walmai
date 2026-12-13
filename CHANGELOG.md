@@ -3,6 +3,57 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.3.0] — 2026-12-13
+
+### Added
+- **WalmAI command-center shell** (master prompt phase 2): collapsible nav
+  rail + top bar (identity chip, orb state, health, approvals, theme cycle)
+  + mobile bottom nav with safe-area insets. New routes: `/` Home, `/chat`,
+  `/conversations`, `/models`, `/knowledge`, `/files`, `/activity` (legacy
+  paths keep working as aliases).
+- **AI Orb** (`components/orb/AIOrb.tsx`): real Three.js/R3F particle-sphere
+  with 7 states (idle/listening/thinking/speaking/error/connecting/disconnected),
+  audio-reactive via Web Audio AnalyserNodes; 2D-canvas + reduced-motion
+  fallbacks.
+- **AudioVisualizer**: real FFT speech-band bars (mic/playback/both) — no fake
+  waveforms anywhere in the app.
+- **audioEngine** (`lib/audioEngine.ts`): shared Web Audio plumbing; the mic
+  button now feeds live levels into the orb + visualizers.
+- **Orb state machine** (`lib/orbState.ts`): server voice-loop state + mic +
+  playback + health resolve into one orb state.
+- **AssistantIdentity** end-to-end: server-authoritative
+  name/voice/language/speed/theme (`GET/POST /v1/walmai/identity`), optimistic
+  identity store with localStorage cache, Settings → Identity panel (rename,
+  voice picker, speed, theme, re-run onboarding), and the immersive 4-screen
+  onboarding flow (Welcome → Name → Personalize → Initialize) replacing the
+  old name gate.
+- **Conversations page**: search title+content, inline rename, pin, delete
+  with confirm, export JSON/Markdown.
+- **Files**: real local upload store — backend `/v1/walmai/upload` +
+  `/v1/walmai/files` CRUD (25 MB cap, sanitized extensions, sidecar metadata,
+  `~/.walmai/uploads`), drag & drop, open/download/delete in the Files page.
+- **Voice catalogue**: `/v1/walmai/voices` serves the real edge-tts voice
+  list (315 voices), disk-cached for offline use.
+- **Streaming voice** (phase 2): WebSocket `/v1/walmai/ws/tts` (chunks as
+  synthesized) and `/v1/walmai/ws/stt` (prewarmed whisper); the speech-bridge
+  adapter exposes WalmAI inside OpenUltron's `/v1/speech/*` contracts.
+- **Android back button** (`@capacitor/app`): walks in-app history, minimises
+  at the root — never kills the process.
+- Tests: 67 backend + 121 frontend green.
+
+### Changed
+- **WalmAI visual identity** (master prompt phase 1): design tokens retuned
+  to the WalmAI palette (dark-cyan HUD), Inter + Space Grotesk + IBM Plex
+  Mono bundled offline, dark default theme, syntax-highlight theme retuned;
+  legacy voice-HUD/dashboard colours remapped onto the same palette.
+- Voice page branding: header reads W·A·L·M·A·I; assistant-facing strings
+  flow from the identity name (`aiName()`).
+- `/speak` resets the orb bridge state after synthesising — the client drives
+  "speaking" visuals from the real playback level instead.
+- Removed orphaned legacy screens (fake-telemetry dashboard, external-download
+  get-started page, unused desktop panels, old sidebar) so the shipped bundle
+  contains no dead or fake functionality.
+
 ## [0.2.0] — 2026-12-12
 
 ### Added

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { aiName } from '../lib/walmai';
+import { IdentityPanel } from '../components/IdentityPanel';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -479,9 +480,12 @@ export function SettingsPage() {
         </header>
 
         <div className="flex flex-col gap-4">
+          {/* Assistant Identity — the WalmAI heart */}
+          <IdentityPanel />
+
           {/* Appearance */}
           <Section title="Appearance">
-            <SettingRow label="Theme" description="Choose how Ultron looks">
+            <SettingRow label="Theme" description="Choose how WalmAI looks">
               <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
                 {themeOptions.map((opt) => {
                   const isActive = settings.theme === opt.value;

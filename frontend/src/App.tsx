@@ -6,9 +6,7 @@ import { ChatPage } from './pages/ChatPage';
 import { ConversationsPage } from './pages/ConversationsPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { FilesPage } from './pages/FilesPage';
-import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { GetStartedPage } from './pages/GetStartedPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
@@ -60,6 +58,31 @@ export default function App() {
   // Started once for the app lifetime (start() is idempotent).
   useEffect(() => {
     orbMachine.start();
+  }, []);
+
+  // Android back button (Capacitor): walk in-app history first, minimise at
+  // the root — never kill the process out from under the user (master prompt §7).
+  useEffect(() => {
+    let remove: (() => void) | undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { Capacitor } = await import('@capacitor/core');
+        if (Capacitor.getPlatform() !== 'android' || cancelled) return;
+        const { App: CapacitorApp } = await import('@capacitor/app');
+        const handle = await CapacitorApp.addListener('backButton', () => {
+          if (window.history.length > 1) window.history.back();
+          else void CapacitorApp.minimizeApp();
+        });
+        remove = () => void handle.remove();
+      } catch {
+        /* web/desktop: no back button */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      remove?.();
+    };
   }, []);
 
   // The server identity is the source of truth for the theme: hydrate and
@@ -228,8 +251,6 @@ export default function App() {
           <Route path="logs" element={<LogsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          <Route path="dashboard" element={<DashboardPage />} />
-          <Route path="get-started" element={<GetStartedPage />} />
         </Route>
         {/* Full-screen, outside the sidebar layout. */}
         <Route path="voice" element={<UltronPage />} />

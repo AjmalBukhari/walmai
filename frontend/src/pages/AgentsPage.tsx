@@ -596,7 +596,7 @@ function ToolsPicker({
                 color: hovered
                   ? hovered.configured
                     ? 'var(--color-accent)'
-                    : '#f59e0b'
+                    : '#ffb84d'
                   : 'var(--color-text-tertiary)',
                 opacity: hovered ? 1 : 0.5,
               }}
