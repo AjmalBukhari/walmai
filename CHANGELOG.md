@@ -3,6 +3,62 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.8.0] — 2026-12-14
+
+### Added
+- **Voice — VoiceStudio low-latency backend, live**: WalmAI can now run its
+  voice pipeline on a [VoiceStudio](https://voicestudio.app) backend
+  (`walmai voice-backend voicestudio --stt faster-whisper`) instead of the
+  built-in edge engines. The backend runs as a separate process behind an HTTP
+  boundary (AGPL-safe: no code linkage), TTS/STT backends are read live per
+  call — no restart needed to switch. Verified end-to-end through the WalmAI
+  API: `POST /v1/walmai/speak` → 366 KB WAV in ~5.9 s cold (kittentts, CUDA),
+  `WS /v1/walmai/ws/tts` streams audio chunks (first chunk ~3.7 s), and the
+  TTS→STT round trip transcribes correctly ("while my smoke test speech.").
+- **Wake word — offline activation**: new `walmai/wake_word.py` on
+  openwakeword (ONNX, CPU): `walmai wake-word start|stop|status` CLI, tray
+  toggle ("Wake-word listening"), and `/v1/walmai/wake/{status,start,stop}`
+  routes. Detection pipeline: wake word → orb hearing → record until silence →
+  transcribe → engine bridge → speak, with 3 s debounce. Unknown models get an
+  honest 503; missing microphone surfaces as a real PortAudio error in status —
+  never faked. Built-in models filtered so feature models (embedding /
+  melspectrogram / silero VAD) never masquerade as wake words.
+- **Hotkeys — global desktop activation**: new `walmai/hotkeys.py`
+  (pynput low-level keyboard hook). Default **Ctrl+Alt+W** raises the WalmAI
+  window from anywhere, even when minimised. Key matching folds every VK
+  variant (left/right/generic modifiers, synthetic `<87>`-style keys) into one
+  canonical identity, so real and injected presses match the same combo.
+  End-to-end verified: minimise → hotkey → window restored. `/v1/walmai/info`
+  now reports hotkey + wake-listener state.
+- **Mobile overlay**: floating orb overlay (`MobileOrbOverlay`) on every
+  mobile route except home — follows the real orb state machine, tap opens the
+  Voice page. The desktop overlay (native orb widget) is unchanged and now
+  shares the quit path with hotkeys/wake-word cleanup.
+- **30 community skill repositories bundled**: `scripts/bundle-skills.py`
+  extracts 1,862 SKILL.md packages (204.6 MB, 25,069 files) into
+  `walmai/skills-library/` under 5 categories, with additive provenance
+  frontmatter (category/source/license) and a full `ATTRIBUTION.md` ledger.
+  The bundled root is merged into skill discovery on every start, so all
+  packaged skills appear in the Skills page → Library tab and can be activated
+  as persona injections. Licenses recorded per repo (MIT/Apache majority;
+  OpenMontage AGPL-3.0 kept process-separated as content/methodology only;
+  anthropic document skills noted proprietary; karpathy skills flagged
+  no-license → reference use).
+- **Endpoint smoke suite**: `scripts/smoke-endpoints.ps1` — 38 checks over
+  every WalmAI-owned HTTP surface (read sweep, identity/settings round trips,
+  voice pipeline, skills/workflows/schedules/teams lifecycles, browser
+  search+fetch, honest-hardware vision). Full run: **38 passed, 0 failed**.
+
+### Notes
+- Self-application of the bundled skills shaped this release: minimal careful
+  code (karpathy-style), terse honest error surfaces, and GSD-style shipping
+  discipline (every claim in this changelog was measured, not assumed).
+- Test totals: pytest 132 passed, vitest 128 passed (26 files), `tsc -b` +
+  vite build green.
+- Wake-word live-mic detection could not be exercised on this machine (no
+  audio input devices); the listener degrades honestly and the API surfaces
+  the real error.
+
 ## [0.7.0] — 2026-12-13
 
 ### Added

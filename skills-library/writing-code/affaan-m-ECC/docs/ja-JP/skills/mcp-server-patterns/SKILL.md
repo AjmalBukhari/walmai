@@ -1,0 +1,14 @@
+---
+category: writing-code
+source: https://github.com/affaan-m/ECC
+license: MIT
+name: mcp-server-patterns
+description: 日本語翻訳：このファイルは mcp-server-patterns 用の日本語翻訳が必要です
+origin: ECC
+---
+
+# mcp-server-patterns - 日本語翻訳進行中
+
+このファイルの翻訳は実装中です。英語版は元のスキルファイルを参照してください。
+
+詳細は：`D:/tmp/ECC/skills/mcp-server-patterns/SKILL.md`

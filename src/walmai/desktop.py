@@ -227,9 +227,27 @@ def main(argv: list[str] | None = None) -> None:
     def toggle_autostart() -> None:
         services.set_autostart(not services.autostart_on())
 
+    from walmai import hotkeys as hotkeys_mod
+    from walmai import wake_word as wake_word_mod
+
+    def toggle_wake_word() -> None:
+        """Tray toggle: start/stop the offline wake-word listener."""
+        if wake_word_mod.status().get("running"):
+            wake_word_mod.stop()
+        else:
+            wake_word_mod.start()
+
     def quit_app() -> None:
         stop_event.set()
         orb.stop()
+        try:
+            from walmai import hotkeys as _hotkeys
+            from walmai import wake_word as _wake
+
+            _hotkeys.stop()
+            _wake.stop()
+        except Exception:
+            pass
         tray = tray_ref[0] if tray_ref else None
         if tray:
             tray.stop()
@@ -246,6 +264,11 @@ def main(argv: list[str] | None = None) -> None:
             pystray.MenuItem("Change AI name…", rename_ai),
             pystray.MenuItem("Voice mode", voice_mode),
             pystray.MenuItem(
+                "Wake-word listening",
+                toggle_wake_word,
+                checked=lambda item: wake_word_mod.status().get("running", False),
+            ),
+            pystray.MenuItem(
                 "Start with Windows",
                 toggle_autostart,
                 checked=lambda item: services.autostart_on(),
@@ -258,6 +281,15 @@ def main(argv: list[str] | None = None) -> None:
         threading.Thread(target=tray.run, daemon=True, name="tray").start()
     except Exception:
         pass  # headless: no tray, fine
+
+    # ---- 4b. Global hotkey: Ctrl+Alt+W brings WalmAI to the front ----------
+    def _hotkey_activate() -> None:
+        try:
+            _show_window(win_ref[0])
+        except Exception:
+            pass
+
+    hotkeys_mod.start(on_activate=_hotkey_activate)
 
     # ---- 5. Native window (pywebview) --------------------------------------
     win_ref: list = []

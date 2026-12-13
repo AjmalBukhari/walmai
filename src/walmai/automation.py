@@ -848,23 +848,41 @@ def init(engine: Any, model_name: str = "") -> None:
     _seed_library_dirs()
 
 
+def bundled_skills_root() -> Path:
+    """Repo-bundled community skills library (``skills-library/``)."""
+    here = Path(__file__).resolve()  # .../test/walmai/src/walmai/automation.py
+    return here.parents[2] / "skills-library"
+
+
 def _seed_library_dirs() -> None:
-    """First run: point the skills library at known WalmAI skill sources."""
+    """Point the skills library at known WalmAI skill sources.
+
+    The bundled ``skills-library/`` root (30 community skill repos, curated
+    by category) is merged in on *every* start; the first-run candidates
+    (Walmind-Chat library, caveman checkout) are only added when the user
+    has no library dirs yet.
+    """
     from walmai import config as wconfig
 
     cfg = wconfig.load_config()
-    if cfg.skills.library_dirs:
-        return
-    candidates: list[Path] = []
-    # The user's Walmind-Chat skills library (Desktop sibling of the repo root).
-    candidates.append(Path.home() / "Desktop" / "walmai-models" / "skills")
-    # A caveman checkout next to the walmai repo (Desktop\test\caveman).
-    here = Path(__file__).resolve()  # .../test/walmai/src/walmai/automation.py
-    repo_root = here.parents[2]
-    candidates.append(repo_root.parent / "caveman" / "skills")
-    found = [str(p) for p in candidates if p.is_dir()]
-    if found:
-        cfg.skills.library_dirs = found
+    merged = list(cfg.skills.library_dirs)
+    bundled = bundled_skills_root()
+    if bundled.is_dir() and str(bundled) not in merged:
+        merged.insert(0, str(bundled))
+    if not cfg.skills.library_dirs:
+        # The user's Walmind-Chat skills library (Desktop sibling of the repo root).
+        merged.append(str(Path.home() / "Desktop" / "walmai-models" / "skills"))
+        # A caveman checkout next to the walmai repo (Desktop\test\caveman).
+        here = Path(__file__).resolve()  # .../test/walmai/src/walmai/automation.py
+        repo_root = here.parents[2]
+        merged.append(str(repo_root.parent / "caveman" / "skills"))
+    # keep only dirs that exist, dedupe, preserve order
+    seen: list[str] = []
+    for d in merged:
+        if d and d not in seen and Path(d).is_dir():
+            seen.append(d)
+    if seen != cfg.skills.library_dirs:
+        cfg.skills.library_dirs = seen
         try:
             wconfig.save_config(cfg)
         except Exception:

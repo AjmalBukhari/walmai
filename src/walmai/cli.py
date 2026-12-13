@@ -328,6 +328,51 @@ def build_cli():
             else:
                 console.print("[yellow]VoiceStudio not reachable — falling back to built-in engines[/yellow]")
 
+    @cli.command("wake-word")
+    @click.argument("action", type=click.Choice(["status", "start", "stop"]))
+    @click.option("--model", default="alexa", help="openwakeword model name (alexa, hey_jarvis, …)")
+    @click.option("--threshold", default=0.5, type=float)
+    def wake_word_cli(action, model, threshold):
+        """Offline wake-word listening: walmai wake-word start|stop|status."""
+        import time as _time
+
+        from walmai import wake_word as ww
+
+        console = _console()
+        if action == "status":
+            st = ww.status()
+            console.print(
+                f"openwakeword: {'[green]installed[/green]' if st['available'] else '[red]missing[/red]'}"
+                f" · models: {', '.join(st['models']) or '(none)'}"
+            )
+            console.print(
+                f"listening: {st['running']} · model: {st['model'] or '-'}"
+                f" · detections: {st['detections']}"
+            )
+            if st.get("error"):
+                console.print(f"[yellow]{st['error']}[/yellow]")
+            return
+        if action == "start":
+            st = ww.start(model=model, threshold=threshold)
+            if not st.get("running"):
+                console.print(f"[red]Not listening: {st.get('error', 'unknown')}[/red]")
+                raise SystemExit(1)
+            console.print(
+                f"[green]✓ Listening for '{st['model']}' (threshold {st['threshold']}) — Ctrl+C to stop.[/green]"
+            )
+            try:
+                while ww.status().get("running"):
+                    _time.sleep(0.5)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                ww.stop()
+            console.print("Wake-word listener stopped.")
+            return
+        # stop
+        ww.stop()
+        console.print("Wake-word listener stopped.")
+
     @cli.command()
     @click.option("--port", default=None, type=int)
     def serve(port):

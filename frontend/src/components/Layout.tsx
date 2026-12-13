@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router';
 import { TopBar } from './shell/TopBar';
 import { NavRail } from './shell/NavRail';
 import { MobileNav } from './shell/MobileNav';
+import { MobileOrbOverlay } from './shell/MobileOrbOverlay';
 import { SystemPulse } from './SystemPulse';
 import { checkHealth } from '../lib/api';
 
@@ -75,6 +76,7 @@ export function Layout() {
       </div>
 
       {!isHome && <MobileNav />}
+      <MobileOrbOverlay />
     </div>
   );
 }

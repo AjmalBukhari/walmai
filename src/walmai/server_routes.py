@@ -332,9 +332,13 @@ def delete_file(fid: str) -> JSONResponse:
 @router.get("/info")
 def info() -> JSONResponse:
     from walmai import config as wconfig
+    from walmai import hotkeys as hotkeys_mod
     from walmai import ultron_mount
+    from walmai import wake_word as wake_word_mod
 
     vc = wconfig.load_config().voice
+    hk = hotkeys_mod.status()
+    wl = wake_word_mod.status()
     return JSONResponse(
         {
             "app": "walmai",
@@ -343,6 +347,8 @@ def info() -> JSONResponse:
             "is_setup": branding.is_setup(),
             "wake_word": voice.wake_word_available(),
             "wake_word_models": voice.wake_word_models(),
+            "wake_word_listening": bool(wl.get("running")),
+            "hotkey": {"available": hk.get("available"), "running": hk.get("running"), "combo": hk.get("hotkey") or hotkeys_mod.DEFAULT_HOTKEY, "error": hk.get("error", "")},
             "tts_voice": vc.tts_voice,
             "tts_backend": voice.tts_backend_name(),
             "stt_backend": voice.stt_backend_name(),
@@ -558,10 +564,20 @@ async def ws_stt(ws: WebSocket) -> None:
 
 @router.get("/wake/status")
 def wake_status() -> JSONResponse:
+    from walmai import wake_word
+
+    listener = wake_word.status()
     return JSONResponse(
         {
             "available": voice.wake_word_available(),
             "models": voice.wake_word_models(),
+            "available_models": listener.get("models", []),
+            "listening": bool(listener.get("running")),
+            "active_model": listener.get("model", ""),
+            "threshold": listener.get("threshold", 0.5),
+            "detections": listener.get("detections", 0),
+            "last_detection": listener.get("last_detection", 0.0),
+            "error": listener.get("error", ""),
             "hint": (
                 "pip install walmai[wakeword] for offline wake-word listening"
                 if not voice.wake_word_available()
@@ -569,3 +585,25 @@ def wake_status() -> JSONResponse:
             ),
         }
     )
+
+
+class WakeStartBody(BaseModel):
+    model: str = "alexa"
+    threshold: float = 0.5
+
+
+@router.post("/wake/start")
+def wake_start(body: WakeStartBody) -> JSONResponse:
+    """Start the offline wake-word listener (openwakeword, local mic)."""
+    from walmai import wake_word
+
+    st = wake_word.start(model=body.model, threshold=body.threshold)
+    code = 200 if st.get("running") else 503
+    return JSONResponse(st, status_code=code)
+
+
+@router.post("/wake/stop")
+def wake_stop() -> JSONResponse:
+    from walmai import wake_word
+
+    return JSONResponse(wake_word.stop())
