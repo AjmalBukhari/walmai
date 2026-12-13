@@ -33,7 +33,7 @@ import { audioEngine, useAudioEngineState } from '../lib/audioEngine';
 import { identityStore, speakLine, useIdentity, type IdentityTheme } from '../lib/identity';
 import { fetchVoices, fetchWalmAIBranding, applyBrandingToDocument, type VoiceOption } from '../lib/walmai';
 
-const NAME_SUGGESTIONS = ['JARVIS', 'NOVA', 'AURA', 'ORION', 'ATLAS'];
+const NAME_SUGGESTIONS = ['NOVA', 'AURA', 'ORION', 'ATLAS', 'ECHO'];
 
 /** Offline-safe fallback voices (all real Azure/edge voices). */
 const FALLBACK_VOICES: VoiceOption[] = [

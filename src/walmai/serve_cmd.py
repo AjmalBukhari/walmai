@@ -225,6 +225,11 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     app.include_router(automation_router)
     automation.start_scheduler()
 
+    # Vision routes: real-time camera object detection (NanoDet ONNX).
+    from walmai.vision_routes import router as vision_router
+
+    app.include_router(vision_router)
+
     # Feature parity: mount OpenUltron's extended routes (managed agents,
     # templates, approvals, connectors, research, savings, speech health)
     # onto the OpenJarvis app. Fully optional — WalmAI runs without it.

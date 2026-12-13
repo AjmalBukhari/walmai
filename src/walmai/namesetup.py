@@ -17,12 +17,12 @@ from walmai import branding
 from walmai.config import DEFAULT_AI_NAME
 
 SUGGESTIONS = [
-    "Jarvis",
-    "Friday",
-    "Ultron",
     "WalmAI",
-    "Alexa",
-    "Sam",
+    "Nova",
+    "Aura",
+    "Orion",
+    "Atlas",
+    "Echo",
 ]
 
 

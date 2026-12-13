@@ -13,6 +13,7 @@ import {
   AudioLines,
   Cpu,
   Bot,
+  ScanEye,
   Database,
   FolderOpen,
   ScrollText,
@@ -40,6 +41,7 @@ const NAV_GROUPS: NavItem[][] = [
   ],
   [
     { path: '/voice', label: 'Voice Assistant', icon: AudioLines },
+    { path: '/vision', label: 'Vision', icon: ScanEye },
     { path: '/models', label: 'AI Models', icon: Cpu },
     { path: '/agents', label: 'Agents', icon: Bot },
   ],

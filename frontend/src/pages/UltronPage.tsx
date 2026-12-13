@@ -82,7 +82,16 @@ const IDLE_RECORDER_RESET_MS = 12000;
 const HISTORY_LIMIT = 12;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while the assistant talks stops it, with no reply.
-const STOP_WORDS = /^\s*(ok(ay)?\s+)?(ultron\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,]*(ultron|please)?[\s.!]*$/i;
+// The name group follows the user's chosen AI name (brand default until then).
+function stopWordPattern(): RegExp {
+  const name = (aiName() || 'WalmAI')
+    .trim()
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(
+    `^\\s*(ok(ay)?\\s+)?(${name}\\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\\b[\\s.!,]*(?:${name}|please)?[\\s.!]*$`,
+    'i',
+  );
+}
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 function loadSettings(): Settings {
@@ -420,7 +429,7 @@ export function UltronPage() {
       // your sentence ends. Two words (or "stop"/"wait") so a cough doesn't.
       const p = phaseRef.current;
       if ((p === 'speaking' || p === 'thinking') && settingsRef.current.bargeIn) {
-        if (live.split(' ').length >= 2 || STOP_WORDS.test(live)) bargeRef.current();
+        if (live.split(' ').length >= 2 || stopWordPattern().test(live)) bargeRef.current();
       }
       window.clearTimeout(timer);
       timer = window.setTimeout(commit, settingsRef.current.pauseMs);
@@ -715,7 +724,7 @@ export function UltronPage() {
         interrupt();
       }
       // "stop" / "wait" just silences Ultron (already done above); no reply.
-      if (STOP_WORDS.test(said)) return resume();
+      if (stopWordPattern().test(said)) return resume();
       const ignore = (why: string) => {
         if (said) setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (${why}).` }]);
         resume();
@@ -723,12 +732,15 @@ export function UltronPage() {
       // Whisper hallucinates short filler on near-silence; ignore it.
       if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) return ignore('sounded like noise');
       if (settingsRef.current.wakeWord) {
-        // ponytail: fuzzy list of how speech-to-text tends to mishear "Ultron".
-        const WAKE = /\b(ultron|ultrons|ultran|altron|alltron|all tron|ul tron|ultra on)\b/i;
+        // The wake word follows the AI's current name (set by the user;
+        // brand default until then). Speech-to-text may mishear it.
+        const wakeName = (aiName() || 'WalmAI').trim();
+        const escaped = wakeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const WAKE = new RegExp(`\\b(${escaped})\\b`, 'i');
         // Only the first question needs the wake word; follow-ups within
-        // FOLLOW_UP_MS of Ultron finishing a reply are heard directly.
+        // FOLLOW_UP_MS of the assistant finishing a reply are heard directly.
         const awake = Date.now() < awakeRef.current;
-        if (!awake && !WAKE.test(said)) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
+        if (!awake && !WAKE.test(said)) return ignore(`no “${wakeName}” wake word — turn it off in Settings to talk freely`);
         said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
       }
       await respond(said);
@@ -931,7 +943,7 @@ export function UltronPage() {
     idle: 'Standby',
     listening:
       settings.wakeWord && now.getTime() >= awakeUntil
-        ? 'Listening for “Ultron”'
+        ? `Listening for “${aiName()}”`
         : settings.wakeWord
           ? `Listening · follow-up ${Math.max(0, Math.ceil((awakeUntil - now.getTime()) / 1000))}s`
           : 'Listening',
@@ -1201,7 +1213,7 @@ export function UltronPage() {
             </label>
 
             <label>
-              Ultron calls you
+              {aiName()} calls you
               <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
             </label>
 
@@ -1211,13 +1223,13 @@ export function UltronPage() {
             </label>
 
             <label>
-              Pause before Ultron answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
+              Pause before {aiName()} answers <output>{(settings.pauseMs / 1000).toFixed(1)} s</output>
               <input type="range" min="800" max="3000" step="100" value={settings.pauseMs} onChange={(e) => update({ pauseMs: Number(e.target.value) })} />
             </label>
 
             <label className="jv-check">
               <input type="checkbox" checked={settings.bargeIn} onChange={(e) => update({ bargeIn: e.target.checked })} />
-              Interrupt Ultron by talking over it (best with headphones)
+              Interrupt {aiName()} by talking over it (best with headphones)
             </label>
 
             <label>
@@ -1227,7 +1239,7 @@ export function UltronPage() {
 
             <label className="jv-check">
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-              Say “Ultron” to start (follow-ups within 30 s don’t need it)
+              Say “{aiName()}” to start (follow-ups within 30 s don’t need it)
             </label>
 
             <button className="jv-reset" onClick={() => update(DEFAULTS)}>

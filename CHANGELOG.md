@@ -3,6 +3,28 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.6.0] — 2026-12-13
+
+### Added
+- **Vision — real-time object detection**: new `/v1/walmai/vision/*` backend
+  (`vision.py` + `vision_routes.py`) running NanoDet-m-plus (416×416, COCO 80
+  classes, Apache-2.0 weights, ~3.8 MB) on ONNX Runtime CPU — measured ~15 ms
+  per frame on desktop hardware. Camera capture thread, MJPEG live stream,
+  normalized detection boxes, honest errors (no camera / busy / model missing)
+  and on-demand model download with progress. New **Vision page** (`/vision`)
+  in the nav (desktop rail + mobile bar): live view with detection overlay,
+  FPS / inference-time stats, camera picker, confidence threshold, start/stop.
+- Vision dependencies declared in `pyproject.toml`
+  (`opencv-python-headless`, `onnxruntime`).
+
+### Changed
+- **Name defaults audit**: no Jarvis/Ultron/Friday/Alexa-style names are
+  pre-set or suggested anywhere until the user picks one — suggestion lists
+  (first-run CLI + onboarding) are now neutral, the chat input placeholder and
+  voice wake-word/stop-word matching follow the user's chosen name, and all
+  user-facing setup instructions say WalmAI.
+- Until the user sets a name, **WalmAI** is the only identity shown everywhere.
+
 ## [0.5.0] — 2026-12-13
 
 ### Added

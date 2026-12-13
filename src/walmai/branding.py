@@ -1,6 +1,6 @@
 """WalmAI branding — the single source of truth for the AI's name.
 
-The WalmAI flow: on first start the user picks the AI's name (e.g. "Jarivs").
+The WalmAI flow: on first start the user picks the AI's name (e.g. "Nova").
 From then on *every* user-facing string flows through this module, so the name
 replaces "WalmAI" everywhere at once:
 

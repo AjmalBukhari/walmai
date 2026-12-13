@@ -276,7 +276,7 @@ def build_cli():
     @cli.command(context_settings=dict(ignore_unknown_options=True))
     @click.argument("new_name", required=False)
     def name(new_name):
-        """Rename the AI: walmai name "Jarivs"."""
+        """Rename the AI: walmai name "Nova"."""
         from walmai import namesetup
 
         console = _console()
