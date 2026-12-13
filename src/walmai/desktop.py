@@ -40,6 +40,140 @@ def _spawn_console(args: list[str]) -> None:
         subprocess.Popen(args, cwd=str(ROOT))
 
 
+class _WindowApi:
+    """JS bridge for the custom frameless window chrome (Windows only).
+
+    Exposed to the frontend as ``window.pywebview.api``:
+
+    * ``win_minimize`` / ``win_maximize`` / ``win_close`` — caption buttons
+    * ``win_drag`` — title-bar drag via the WM_NCLBUTTONDOWN + HTCAPTION trick
+    * ``win_hit_test(x, y)`` — edge-resize: client coords → which border is
+      under the pointer → synthetic WM_NCLBUTTONDOWN with the matching
+      HTLEFT/HTTOP/... code so Windows runs its real sizing loop.
+
+    All methods fail silently: the UI degrades to browser-like behaviour
+    (no chrome) instead of raising into the JS console.
+    """
+
+    def __init__(self, win_ref: list) -> None:
+        self._win_ref = win_ref
+        self._win = None
+
+    def attach(self, win) -> None:
+        self._win = win
+
+    # -- caption buttons ---------------------------------------------------
+
+    def win_minimize(self) -> None:
+        try:
+            self._win.minimize()
+        except Exception:
+            pass
+
+    def win_maximize(self) -> None:
+        win = self._win
+        if win is None:
+            return
+        try:
+            native = getattr(win, "native", None)
+            # WinForms FormWindowState: 0=Normal, 1=Minimized, 2=Maximized
+            if native is not None and int(native.WindowState) == 2:
+                win.restore()
+            else:
+                win.maximize()
+        except Exception:
+            try:
+                win.maximize()
+            except Exception:
+                pass
+
+    def win_close(self) -> None:
+        try:
+            self._win.destroy()
+        except Exception:
+            pass
+
+    # -- Win32 drag / resize ------------------------------------------------
+
+    @staticmethod
+    def _hwnd(win) -> int:
+        native = getattr(win, "native", None)
+        return int(native.Handle) if native is not None else 0
+
+    def win_drag(self) -> None:
+        """Begin a native title-bar drag (moves + snap layouts work)."""
+        try:
+            import ctypes
+
+            win = self._win
+            if win is None:
+                return
+            hwnd = self._hwnd(win)
+            if not hwnd:
+                return
+            WM_NCLBUTTONDOWN = 0x00A1
+            HTCAPTION = 0x02
+            ctypes.windll.user32.PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0)
+        except Exception:
+            pass
+
+    def win_hit_test(self, x: float, y: float) -> None:
+        """Edge-resize hit test in client coordinates (x, y).
+
+        When the point sits within the resize margin of a window border, a
+        synthetic WM_NCLBUTTONDOWN with the matching HT edge code is posted so
+        Windows starts its real modal sizing loop.
+        """
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            win = self._win
+            if win is None:
+                return
+            hwnd = self._hwnd(win)
+            if not hwnd:
+                return
+            user32 = ctypes.windll.user32
+
+            pt = wintypes.POINT(int(x), int(y))
+            if not user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+                return
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return
+
+            margin = 8
+            sx, sy = pt.x, pt.y
+            on_left = sx - rect.left <= margin
+            on_right = rect.right - sx <= margin
+            on_top = sy - rect.top <= margin
+            on_bottom = rect.bottom - sy <= margin
+
+            code = None
+            if on_top and on_left:
+                code = 0x0D  # HTTOPLEFT
+            elif on_top and on_right:
+                code = 0x0E  # HTTOPRIGHT
+            elif on_bottom and on_left:
+                code = 0x10  # HTBOTTOMLEFT
+            elif on_bottom and on_right:
+                code = 0x11  # HTBOTTOMRIGHT
+            elif on_left:
+                code = 0x0A  # HTLEFT
+            elif on_right:
+                code = 0x0B  # HTRIGHT
+            elif on_top:
+                code = 0x0C  # HTTOP
+            elif on_bottom:
+                code = 0x0F  # HTBOTTOM
+            if code is not None:
+                WM_NCLBUTTONDOWN = 0x00A1
+                user32.PostMessageW(hwnd, WM_NCLBUTTONDOWN, code, 0)
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     no_open = "--no-open" in argv or "--hidden" in argv
@@ -143,6 +277,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         import webview
 
+        window_api = _WindowApi(win_ref)
         win = webview.create_window(
             title=name,
             url=app_url,
@@ -153,7 +288,10 @@ def main(argv: list[str] | None = None) -> None:
             on_top=False,
             text_select=True,
             hidden=no_open,
+            frameless=os.name == "nt",
+            js_api=window_api,
         )
+        window_api.attach(win)
         win_ref.append(win)
         win.events.closed += lambda: quit_app()
         webview.start()  # blocks until the window closes

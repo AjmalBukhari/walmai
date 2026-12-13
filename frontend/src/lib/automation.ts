@@ -359,3 +359,18 @@ export async function setLlamaCpp(input: {
 }): Promise<{ ok: boolean; host: string; api_key_set: boolean; restart_required: boolean }> {
   return jsonFetch('/v1/walmai/inference/llamacpp', { method: 'POST', body: JSON.stringify(input) });
 }
+
+// ---------------------------------------------------------------------------
+// Inference — provider / model preference (authoritative engine choice)
+// ---------------------------------------------------------------------------
+
+export async function fetchProvider(): Promise<{ provider: string; model: string; engines: string[] }> {
+  return jsonFetch('/v1/walmai/inference/provider');
+}
+
+export async function setProvider(input: {
+  provider?: string;
+  model?: string;
+}): Promise<{ ok: boolean; provider: string; model: string; restart_required: boolean }> {
+  return jsonFetch('/v1/walmai/inference/provider', { method: 'POST', body: JSON.stringify(input) });
+}

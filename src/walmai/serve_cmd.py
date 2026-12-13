@@ -130,13 +130,29 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     from openjarvis.intelligence import register_builtin_models
 
     register_builtin_models()
-    resolved = get_engine(oj_config)
+    # WalmAI provider/model preference (Settings): an explicit provider key is
+    # authoritative — OJ never silently substitutes a different engine for it.
+    preferred_provider = (wcfg_inference.provider or "").strip()
+    preferred_model = (wcfg_inference.model or "").strip()
+    if preferred_model:
+        try:
+            oj_config.intelligence.default_model = preferred_model
+        except Exception:
+            pass  # frozen config; the engine-level model choice below still applies
+    resolved = get_engine(oj_config, engine_key=preferred_provider or None)
     if resolved is None:
-        console.print(
-            "[red bold]No inference engine available![/red bold]\n"
-            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
-            "  Details: walmai doctor"
-        )
+        if preferred_provider:
+            console.print(
+                f"[red bold]Engine '{preferred_provider}' is not available![/red bold]\n"
+                "  Make sure it is running and its API key is set, or pick another\n"
+                "  provider in Settings → Inference."
+            )
+        else:
+            console.print(
+                "[red bold]No inference engine available![/red bold]\n"
+                "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
+                "  Details: walmai doctor"
+            )
         sys.exit(1)
     engine_name, engine = resolved
 
@@ -146,11 +162,12 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     except Exception:
         available = []
     if available and model_name and model_name not in available:
-        # Configured model missing on this engine — fall back to something real.
+        # The user explicitly picked this model — keep it and warn instead of
+        # silently swapping in whatever the engine happens to serve.
         console.print(
-            f"[yellow]Model '{model_name}' not found on the engine; using '{available[0]}'.[/yellow]"
+            f"[yellow]Model '{model_name}' is not served by engine '{engine_name}'.[/yellow]\n"
+            "  Keeping your choice; check Settings → Inference if requests fail."
         )
-        model_name = available[0]
     if not model_name and available:
         model_name = available[0]
     model_name = model_name or engine_name

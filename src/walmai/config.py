@@ -89,6 +89,8 @@ class InferenceConfig:
 
     llamacpp_host: str = ""  # custom llama.cpp base URL ("" = engine default)
     llamacpp_api_key: str = ""  # Bearer key for the llama.cpp endpoint
+    provider: str = ""  # engine/provider key the user picked ("" = auto-discover)
+    model: str = ""  # model the user picked ("" = engine default)
 
 
 @dataclass
@@ -172,6 +174,10 @@ def _default_document() -> tomlkit.TOMLDocument:
     inference.add(tomlkit.comment("custom llama.cpp endpoint (host + Bearer API key); empty = engine default"))
     inference.add("llamacpp_host", "")
     inference.add("llamacpp_api_key", "")
+    inference.add(tomlkit.comment("engine/provider key the user picked in Settings; empty = auto-discover"))
+    inference.add("provider", "")
+    inference.add(tomlkit.comment("model the user picked; empty = engine default (never silently substituted)"))
+    inference.add("model", "")
     doc.add("inference", inference)
 
     skills = tomlkit.table()
@@ -258,6 +264,8 @@ def load_config() -> WalmAIConfig:
             inference = InferenceConfig(
                 llamacpp_host=str(inference_tbl.get("llamacpp_host", "")),
                 llamacpp_api_key=str(inference_tbl.get("llamacpp_api_key", "")),
+                provider=str(inference_tbl.get("provider", "")),
+                model=str(inference_tbl.get("model", "")),
             )
 
         skills = SkillsConfig()
@@ -341,6 +349,8 @@ def save_config(cfg: WalmAIConfig) -> None:
         inf_tbl = doc["inference"]
         inf_tbl["llamacpp_host"] = cfg.inference.llamacpp_host
         inf_tbl["llamacpp_api_key"] = cfg.inference.llamacpp_api_key
+        inf_tbl["provider"] = cfg.inference.provider
+        inf_tbl["model"] = cfg.inference.model
 
         if "skills" not in doc:
             doc.add("skills", tomlkit.table())

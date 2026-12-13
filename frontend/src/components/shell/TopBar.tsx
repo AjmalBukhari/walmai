@@ -1,6 +1,7 @@
 /**
- * TopBar — the desktop system bar (master prompt §6): brand, AI identity,
- * command trigger, real system status (health, orb state), approvals, theme.
+ * TopBar — the desktop system bar (master prompt §6): brand (the user's AI
+ * name), command trigger, real system status (health, orb state), approvals,
+ * theme and — inside the frameless desktop shell — custom window controls.
  * On mobile it compacts to brand + status + bell (navigation lives in the
  * bottom nav).
  */
@@ -11,6 +12,8 @@ import { useAppStore } from '../../lib/store';
 import { useIdentity } from '../../lib/identity';
 import { useOrbState, type OrbState } from '../../lib/orbState';
 import { ApprovalBell } from '../ApprovalBell';
+import { WindowControls } from './WindowControls';
+import { chromeMouseDown } from '../../lib/windowControls';
 
 const ORB_LABEL: Record<OrbState, string> = {
   idle: 'Idle',
@@ -47,6 +50,16 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
   const nextTheme = settings.theme === 'dark' ? 'light' : settings.theme === 'light' ? 'system' : 'dark';
   const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor;
 
+  // Inside the frameless desktop shell the header doubles as the title bar:
+  // empty space drags the window; the outer 8px resize from any edge.
+  const handleHeaderMouseDown = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, select, a, kbd, textarea')) return;
+    chromeMouseDown(e);
+  };
+
+  const isDefaultName = identity.name === 'WalmAI';
+
   return (
     <header
       className="flex items-center gap-2 px-3 h-12 shrink-0 relative z-40"
@@ -56,6 +69,7 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
         WebkitBackdropFilter: 'blur(20px)',
         borderBottom: '1px solid var(--color-border)',
       }}
+      onMouseDown={handleHeaderMouseDown}
     >
       {/* Rail toggle (desktop) */}
       <button
@@ -68,34 +82,23 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
         {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeft size={17} />}
       </button>
 
-      {/* Brand + identity */}
+      {/* Brand — the AI's name (WalmAI until the user picks one) */}
       <button
         onClick={() => navigate('/')}
         className="flex items-center gap-2 px-1.5 py-1 rounded-lg cursor-pointer transition-colors group"
-        title="Home"
+        title={`Home — your AI: ${identity.name}`}
       >
         <span
           className="font-semibold tracking-tight"
           style={{ fontFamily: 'var(--font-display)', fontSize: '1.0625rem', color: 'var(--color-text)' }}
         >
-          Walm<span style={{ color: 'var(--color-accent)' }}>AI</span>
-        </span>
-        <span
-          className="hidden sm:flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] transition-colors"
-          style={{
-            fontFamily: 'var(--font-hud)',
-            background: 'var(--color-accent-subtle)',
-            border: '1px solid var(--color-border)',
-            color: 'var(--color-accent)',
-            letterSpacing: '0.04em',
-          }}
-          title={`Your AI: ${identity.name}`}
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full"
-            style={{ background: ORB_COLOR[orbState], boxShadow: `0 0 6px ${ORB_COLOR[orbState]}` }}
-          />
-          {identity.name}
+          {isDefaultName ? (
+            <>
+              Walm<span style={{ color: 'var(--color-accent)' }}>AI</span>
+            </>
+          ) : (
+            identity.name
+          )}
         </span>
       </button>
 
@@ -112,7 +115,7 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
       >
         <Search size={14} style={{ color: 'var(--color-accent)' }} />
         <span className="flex-1 text-left truncate hidden sm:block">
-          {selectedModel || serverInfo?.model || 'Kuch bhi poochein…'}
+          {selectedModel || serverInfo?.model || 'Ask anything…'}
         </span>
         <kbd
           className="hidden md:block text-[10px] px-1.5 py-0.5 rounded"
@@ -172,6 +175,9 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
         >
           <ThemeIcon size={16} />
         </button>
+
+        {/* Custom window controls (desktop shell only) */}
+        <WindowControls />
       </div>
     </header>
   );

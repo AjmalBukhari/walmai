@@ -1,47 +1,36 @@
 /**
- * HomePage — the command center (master prompt §6): the AI orb, a premium
- * command input, quick actions and REAL system status. Everything here is
- * functional: the command input hands the prompt to the chat pipeline, the
- * mic records real speech (orb goes audio-reactive via audioEngine), the
- * status row shows live backend state.
+ * HomePage — the pure orb experience: just the AI orb and the mic.
+ *
+ * Master-prompt intent: the home route is the "voice first" screen — no top
+ * bar, no nav rail, no quick-action grid (the shell hides all of it on "/").
+ * Everything here is real: the orb reflects the live assistant state and is
+ * audio-reactive; the mic records real speech and hands the transcript to the
+ * chat pipeline. Clicking the orb opens the console (/chat).
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import {
-  ArrowUp,
-  Mic,
-  MessagesSquare,
-  AudioLines,
-  Cpu,
-  Database,
-  ScrollText,
-  PlusSquare,
-  Loader2,
-  Workflow,
-  Users,
-  Sparkles,
-} from 'lucide-react';
+import { Mic, MicOff, Loader2 } from 'lucide-react';
 import { AIOrb } from '../components/orb/AIOrb';
 import { AudioVisualizer } from '../components/audio/AudioVisualizer';
-import { useIdentity } from '../lib/identity';
+import { WindowControls } from '../components/shell/WindowControls';
 import { useOrbState } from '../lib/orbState';
 import { useSpeech } from '../hooks/useSpeech';
-import { useAppStore } from '../lib/store';
+import { chromeMouseDown } from '../lib/windowControls';
 
 function useOrbSize(): number {
   const [size, setSize] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 640 ? 150 : 210,
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 170 : 240,
   );
   useEffect(() => {
-    const fn = () => setSize(window.innerWidth < 640 ? 150 : 210);
+    const fn = () => setSize(window.innerWidth < 640 ? 170 : 240);
     window.addEventListener('resize', fn);
     return () => window.removeEventListener('resize', fn);
   }, []);
   return size;
 }
 
-const ORB_STATE_LABEL: Record<string, string> = {
+const STATE_LABEL: Record<string, string> = {
   idle: 'idle',
   listening: 'listening',
   thinking: 'thinking',
@@ -53,194 +42,110 @@ const ORB_STATE_LABEL: Record<string, string> = {
 
 export function HomePage() {
   const navigate = useNavigate();
-  const identity = useIdentity();
   const orbState = useOrbState();
   const orbSize = useOrbSize();
-  const [command, setCommand] = useState('');
   const speech = useSpeech();
-  const serverInfo = useAppStore((s) => s.serverInfo);
-  const selectedModel = useAppStore((s) => s.selectedModel);
-  const modelLoading = useAppStore((s) => s.modelLoading);
-
-  const submit = useCallback(() => {
-    const text = command.trim();
-    if (!text) return;
-    setCommand('');
-    navigate('/chat', { state: { prompt: text } });
-  }, [command, navigate]);
+  const [hint, setHint] = useState('');
 
   const handleMic = useCallback(async () => {
     if (speech.state === 'recording') {
       try {
         const text = await speech.stopRecording();
-        if (text) setCommand((prev) => (prev ? `${prev} ${text}` : text));
+        if (text) {
+          navigate('/chat', { state: { prompt: text } });
+        }
       } catch {
-        /* error surfaced via speech.error */
+        setHint(speech.error || 'Voice input failed');
       }
     } else {
+      setHint('');
       await speech.startRecording();
     }
-  }, [speech]);
+  }, [speech, navigate]);
 
-  const quickActions = [
-    { label: 'New conversation', icon: PlusSquare, onClick: () => navigate('/chat') },
-    { label: 'Voice assistant', icon: AudioLines, onClick: () => navigate('/voice') },
-    { label: 'Conversations', icon: MessagesSquare, onClick: () => navigate('/conversations') },
-    { label: 'AI models', icon: Cpu, onClick: () => navigate('/models') },
-    { label: 'Workflows', icon: Workflow, onClick: () => navigate('/workflows') },
-    { label: 'Teams', icon: Users, onClick: () => navigate('/teams') },
-    { label: 'Skills', icon: Sparkles, onClick: () => navigate('/skills') },
-    { label: 'Knowledge', icon: Database, onClick: () => navigate('/knowledge') },
-    { label: 'Activity', icon: ScrollText, onClick: () => navigate('/activity') },
-  ];
+  // Pressing the empty space around the orb drags the desktop window
+  // (outer 8px of any edge resizes it instead).
+  const handleBackgroundMouseDown = useCallback((e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('button')) return;
+    chromeMouseDown(e);
+  }, []);
+
+  const recording = speech.state === 'recording';
+  const transcribing = speech.state === 'transcribing';
 
   return (
-    <div className="flex-1 overflow-y-auto wm-aurora">
+    <div
+      className="flex-1 overflow-hidden wm-aurora relative"
+      onMouseDown={handleBackgroundMouseDown}
+    >
+      {/* Custom window chrome (desktop shell only) */}
+      <div className="absolute top-2 right-2 z-30">
+        <WindowControls floating />
+      </div>
+
       <div
-        className="min-h-full flex flex-col items-center justify-center gap-6 px-4 py-10"
-        style={{ maxWidth: 760, margin: '0 auto' }}
+        className="h-full flex flex-col items-center justify-center gap-7 px-4"
+        style={{ minHeight: '100%' }}
       >
-        {/* The orb — real state, real audio reactivity */}
-        <div style={{ position: 'relative' }}>
+        {/* The orb — real state, real audio reactivity; click opens the console */}
+        <button
+          onClick={() => navigate('/chat')}
+          className="relative cursor-pointer rounded-full transition-transform hover:scale-[1.03] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-[var(--color-accent)]"
+          style={{ background: 'transparent', border: 'none', padding: 0, lineHeight: 0 }}
+          title="Open the console"
+          aria-label="Open the console"
+        >
           <AIOrb size={orbSize} />
-          {speech.state === 'recording' && (
-            <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: -8, width: orbSize * 0.8 }}>
-              <AudioVisualizer source="mic" bars={32} height={28} />
-            </div>
-          )}
-        </div>
-
-        {/* Greeting */}
-        <div className="text-center wm-anim-fade-up">
-          <h1
-            className="wm-onb-title"
-            style={{ fontSize: 'clamp(1.375rem, 4vw, 1.875rem)' }}
-          >
-            Hello! I am <span style={{ color: 'var(--color-accent)' }}>{identity.name}</span>.
-          </h1>
-          <p className="wm-onb-sub" style={{ margin: '0.375rem auto 0' }}>
-            How can I help you today?
-          </p>
-        </div>
-
-        {/* Command input */}
-        <div
-          className="wm-card wm-panel-glow wm-anim-fade-up wm-anim-delay-1"
-          style={{ width: '100%', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
-        >
-          <div className="flex items-end gap-2">
-            <textarea
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  submit();
-                }
-              }}
-              placeholder={`Ask ${identity.name} anything…`}
-              rows={1}
-              aria-label="Command"
-              style={{
-                flex: 1,
-                resize: 'none',
-                background: 'transparent',
-                border: 'none',
-                outline: 'none',
-                color: 'var(--color-text)',
-                fontSize: '1rem',
-                fontFamily: 'var(--font-body)',
-                lineHeight: 1.5,
-                maxHeight: 160,
-                padding: '0.5rem 0.25rem',
-              }}
-            />
-            <button
-              onClick={handleMic}
-              disabled={speech.state === 'transcribing'}
-              className="p-2.5 rounded-lg cursor-pointer transition-colors shrink-0"
-              style={{
-                background: speech.state === 'recording' ? 'var(--color-error)' : 'var(--color-bg-secondary)',
-                color: speech.state === 'recording' ? '#fff' : 'var(--color-text-secondary)',
-                border: '1px solid var(--color-border)',
-                opacity: speech.state === 'transcribing' ? 0.5 : 1,
-              }}
-              title={speech.state === 'recording' ? 'Stop & transcribe' : 'Voice input'}
-              aria-label={speech.state === 'recording' ? 'Stop recording' : 'Start voice input'}
+          {recording && (
+            <span
+              className="absolute left-1/2 -translate-x-1/2"
+              style={{ bottom: -14, width: orbSize * 0.8 }}
             >
-              {speech.state === 'transcribing' ? <Loader2 size={17} className="animate-spin" /> : <Mic size={17} />}
-            </button>
-            <button
-              onClick={submit}
-              disabled={!command.trim()}
-              className="wm-btn wm-btn-primary p-2.5 shrink-0"
-              style={{ borderRadius: 'var(--radius-lg)' }}
-              title="Send (Enter)"
-              aria-label="Send command"
-            >
-              <ArrowUp size={17} />
-            </button>
-          </div>
-          {speech.error && (
-            <div role="alert" style={{ color: 'var(--color-error)', fontSize: '0.75rem', paddingLeft: 4 }}>
-              {speech.error}
-            </div>
-          )}
-          <div className="flex items-center justify-between px-1" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)' }}>
-            <span className="hud-mono">Enter — send · Shift+Enter — new line</span>
-            <span className="hud-mono hidden sm:block">Ctrl+K — command palette</span>
-          </div>
-        </div>
-
-        {/* Quick actions */}
-        <div
-          className="wm-anim-fade-up wm-anim-delay-2"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.5rem', width: '100%' }}
-        >
-          {quickActions.map((action) => (
-            <button
-              key={action.label}
-              onClick={action.onClick}
-              className="wm-card cursor-pointer transition-all flex items-center gap-2.5"
-              style={{
-                padding: '0.75rem 0.875rem',
-                color: 'var(--color-text-secondary)',
-                fontSize: '0.8125rem',
-                fontWeight: 500,
-                textAlign: 'left',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'var(--color-accent)';
-                e.currentTarget.style.color = 'var(--color-text)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'var(--color-border)';
-                e.currentTarget.style.color = 'var(--color-text-secondary)';
-              }}
-            >
-              <action.icon size={16} style={{ color: 'var(--color-accent)' }} />
-              {action.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Real system status */}
-        <div
-          className="wm-anim-fade-up wm-anim-delay-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 hud-mono"
-          style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)' }}
-        >
-          <span>
-            engine: <span style={{ color: 'var(--color-text-secondary)' }}>{serverInfo?.engine ?? '—'}</span>
-          </span>
-          <span>
-            model:{' '}
-            <span style={{ color: modelLoading ? 'var(--color-warning)' : 'var(--color-text-secondary)' }}>
-              {modelLoading ? 'loading…' : selectedModel || serverInfo?.model || 'none'}
+              <AudioVisualizer source="mic" bars={32} height={26} />
             </span>
-          </span>
-          <span>
-            state: <span style={{ color: 'var(--color-text-secondary)' }}>{ORB_STATE_LABEL[orbState] ?? orbState}</span>
-          </span>
+          )}
+        </button>
+
+        {/* Mic on/off — the whole voice interface */}
+        <div className="flex flex-col items-center gap-3">
+          <button
+            onClick={handleMic}
+            disabled={transcribing}
+            className="flex items-center justify-center cursor-pointer transition-all"
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: '50%',
+              background: recording
+                ? 'color-mix(in srgb, var(--color-error) 85%, transparent)'
+                : 'var(--color-bg-secondary)',
+              border: `1px solid ${recording ? 'var(--color-error)' : 'var(--color-border)'}`,
+              color: recording ? '#fff' : 'var(--color-text-secondary)',
+              boxShadow: recording ? '0 0 24px color-mix(in srgb, var(--color-error) 45%, transparent)' : 'none',
+              opacity: transcribing ? 0.6 : 1,
+            }}
+            title={recording ? 'Stop & send' : 'Speak'}
+            aria-label={recording ? 'Stop recording and send' : 'Start voice input'}
+          >
+            {transcribing ? (
+              <Loader2 size={24} className="animate-spin" />
+            ) : recording ? (
+              <MicOff size={24} />
+            ) : (
+              <Mic size={24} />
+            )}
+          </button>
+          <div
+            className="hud-mono text-center"
+            style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)' }}
+          >
+            {transcribing
+              ? 'transcribing…'
+              : recording
+                ? 'listening — click to send'
+                : hint || `${STATE_LABEL[orbState] ?? orbState} · click the orb for the console`}
+          </div>
         </div>
       </div>
     </div>

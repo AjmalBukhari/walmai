@@ -62,7 +62,7 @@ def validate_name(name: str) -> str:
     if len(cleaned) > 24:
         raise ValueError("Name is too long (max 24 characters).")
     if not re.search(r"[A-Za-z]", cleaned):
-        raise ValueError("Naam mein kam se kam ek letter hona chahiye.")
+        raise ValueError("The name must contain at least one letter.")
     if not re.fullmatch(r"[A-Za-z0-9_ \-]+", cleaned):
         raise ValueError(
             "Name may contain only letters, numbers, spaces, '_' and '-'."

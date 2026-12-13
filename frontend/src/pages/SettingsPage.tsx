@@ -17,6 +17,8 @@ import {
   Search,
   Brain,
   RefreshCw,
+  User,
+  Shield,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { aiName } from '../lib/walmai';
@@ -43,6 +45,8 @@ import { toast } from 'sonner';
 import {
   fetchLlamaCpp,
   setLlamaCpp,
+  fetchProvider,
+  setProvider,
   fetchSystemInfo,
   setSystemAccess,
   takeScreenshot,
@@ -299,6 +303,26 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: 'system', label: 'System', icon: Monitor },
 ];
 
+/**
+ * Settings categories — the master list of the master-detail layout.
+ * Order matters: it matches the on-file order of the <Section> blocks so the
+ * detail pane renders them top-to-bottom exactly as listed here.
+ */
+const CATEGORIES = [
+  { id: 'identity', label: 'Identity', icon: User },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'connection', label: 'Connection', icon: Globe },
+  { id: 'inference', label: 'Inference', icon: Cpu },
+  { id: 'system', label: 'System access', icon: Shield },
+  { id: 'models', label: 'Models & keys', icon: Key },
+  { id: 'memory', label: 'Memory', icon: Database },
+  { id: 'speech', label: 'Speech', icon: Mic },
+  { id: 'data', label: 'Data', icon: Download },
+  { id: 'about', label: 'About', icon: Info },
+] as const;
+
+type CategoryId = (typeof CATEGORIES)[number]['id'];
+
 // ---------------------------------------------------------------------------
 // WalmAI-owned endpoints (work on every platform — web, desktop, mobile)
 // ---------------------------------------------------------------------------
@@ -412,6 +436,114 @@ function LlamaCppEndpoint() {
   );
 }
 
+function ProviderModelPanel() {
+  const [provider, setProviderVal] = useState('');
+  const [model, setModelVal] = useState('');
+  const [engines, setEngines] = useState<string[]>([]);
+  const [msg, setMsg] = useState('');
+  const [loaded, setLoaded] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const s = await fetchProvider();
+      setProviderVal(s.provider || '');
+      setModelVal(s.model || '');
+      setEngines(s.engines || []);
+    } catch {
+      /* offline — keep defaults */
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const save = async () => {
+    try {
+      await setProvider({ provider: provider.trim(), model: model.trim() });
+      setMsg('Saved — restart the WalmAI server to apply.');
+      toast.success('Provider saved');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Save failed');
+      toast.error(err instanceof Error ? err.message : 'Save failed');
+    }
+  };
+
+  const clear = async () => {
+    try {
+      await setProvider({ provider: '', model: '' });
+      setProviderVal('');
+      setModelVal('');
+      setMsg('Cleared — restart to use auto-discovery again.');
+      toast.success('Provider cleared');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Clear failed');
+    }
+  };
+
+  return (
+    <>
+      <SettingRow
+        label="Provider"
+        description="The engine WalmAI must use. Your choice is authoritative — it is never silently swapped for another engine. Applies after restart."
+      >
+        {engines.length > 0 ? (
+          <select
+            value={provider}
+            onChange={(e) => { setProviderVal(e.target.value); setMsg(''); }}
+            style={settingsInputStyle}
+          >
+            <option value="">Auto-discover (first available engine)</option>
+            {engines.map((key) => (
+              <option key={key} value={key}>{key}</option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={provider}
+            onChange={(e) => { setProviderVal(e.target.value); setMsg(''); }}
+            placeholder="e.g. ollama, nim, llamacpp"
+            style={settingsInputStyle}
+          />
+        )}
+      </SettingRow>
+      <SettingRow
+        label="Model"
+        description="The exact model id you want served. Empty = the engine's default model."
+      >
+        <input
+          type="text"
+          value={model}
+          onChange={(e) => { setModelVal(e.target.value); setMsg(''); }}
+          placeholder="e.g. llama3.1:8b-instruct-q4_K_M"
+          style={settingsInputStyle}
+        />
+      </SettingRow>
+      <SettingRow label="" description={msg || (loaded ? 'Restart required after changes.' : 'loading…')}>
+        <div className="flex gap-2">
+          <button
+            onClick={() => void save()}
+            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+          >
+            Save provider
+          </button>
+          <button
+            onClick={() => void clear()}
+            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+            style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+          >
+            Use auto-discovery
+          </button>
+        </div>
+      </SettingRow>
+    </>
+  );
+}
+
 function SystemAccessPanel() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -518,7 +650,7 @@ function SystemAccessPanel() {
   );
 }
 
-export function SettingsPage() {
+export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId } = {}) {
   const settings = useAppStore((s) => s.settings);
   const timeZones = useMemo(listTimeZones, []);
   const updateSettings = useAppStore((s) => s.updateSettings);
@@ -528,6 +660,7 @@ export function SettingsPage() {
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [category, setCategory] = useState<CategoryId>(initialCategory ?? 'identity');
 
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
   const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'available' | 'latest'>('idle');
@@ -687,33 +820,97 @@ export function SettingsPage() {
     showSaved();
   };
 
-  return (
-    <div className="flex-1 overflow-y-auto px-6 py-10">
-      <div className="max-w-2xl mx-auto">
-        <header className="mb-6">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
-              Settings
-            </h1>
-            {saved && (
-              <span className="flex items-center gap-1 text-xs px-2 py-1 rounded-full" style={{
-                background: 'var(--color-accent-subtle)',
-                color: 'var(--color-success)',
-              }}>
-                <Check size={12} /> Saved
-              </span>
-            )}
-          </div>
-          <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-            App preferences — appearance, model defaults, keyboard shortcuts, and data management.
-          </p>
-        </header>
+  const activeCategory = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0];
 
-        <div className="flex flex-col gap-4">
-          {/* Assistant Identity — the WalmAI heart */}
-          <IdentityPanel />
+  return (
+    <div className="flex-1 flex min-h-0">
+      {/* Master: category list (desktop) */}
+      <nav
+        className="hidden md:flex flex-col gap-0.5 w-48 shrink-0 overflow-y-auto py-4 px-2"
+        style={{ borderRight: '1px solid var(--color-border)' }}
+        aria-label="Settings categories"
+      >
+        {CATEGORIES.map((c) => {
+          const isActive = c.id === category;
+          return (
+            <button
+              key={c.id}
+              onClick={() => setCategory(c.id)}
+              className="flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-left transition-colors cursor-pointer"
+              style={{
+                background: isActive ? 'var(--color-bg-secondary)' : 'transparent',
+                color: isActive ? 'var(--color-text)' : 'var(--color-text-secondary)',
+                fontWeight: isActive ? 600 : 400,
+              }}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <c.icon size={15} style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text-tertiary)' }} />
+              {c.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Detail pane */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Master: category tabs (mobile) */}
+        <div
+          className="md:hidden flex gap-1 overflow-x-auto px-3 py-2 shrink-0"
+          style={{ borderBottom: '1px solid var(--color-border)' }}
+          role="tablist"
+          aria-label="Settings categories"
+        >
+          {CATEGORIES.map((c) => {
+            const isActive = c.id === category;
+            return (
+              <button
+                key={c.id}
+                onClick={() => setCategory(c.id)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors cursor-pointer"
+                style={{
+                  background: isActive ? 'var(--color-bg-secondary)' : 'transparent',
+                  color: isActive ? 'var(--color-text)' : 'var(--color-text-tertiary)',
+                  border: `1px solid ${isActive ? 'var(--color-border)' : 'transparent'}`,
+                  fontWeight: isActive ? 600 : 400,
+                }}
+                role="tab"
+                aria-selected={isActive}
+              >
+                <c.icon size={13} />
+                {c.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-10">
+          <div className="max-w-2xl mx-auto">
+            <header className="mb-6">
+              <div className="flex items-center justify-between gap-3">
+                <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
+                  Settings
+                </h1>
+                {saved && (
+                  <span className="flex items-center gap-1 text-xs px-2 py-1 rounded-full" style={{
+                    background: 'var(--color-accent-subtle)',
+                    color: 'var(--color-success)',
+                  }}>
+                    <Check size={12} /> Saved
+                  </span>
+                )}
+              </div>
+              <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
+                {activeCategory.label} — WalmAI preferences for this device.
+              </p>
+            </header>
+
+            <div className="flex flex-col gap-4">
+          {/* Identity */}
+          {category === 'identity' && <IdentityPanel />}
 
           {/* Appearance */}
+          {category === 'appearance' && (
+          <>
           <Section title="Appearance">
             <SettingRow label="Theme" description="Choose how WalmAI looks">
               <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
@@ -775,8 +972,12 @@ export function SettingsPage() {
               </select>
             </SettingRow>
           </Section>
+          </>
+          )}
 
           {/* Connection */}
+          {category === 'connection' && (
+          <>
           <Section title="Connection">
             <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>
               <div className="flex items-center gap-2">
@@ -819,8 +1020,12 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+          </>
+          )}
 
           {/* Inference source */}
+          {category === 'inference' && (
+          <>
           <Section title="Inference source">
             <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
               <select
@@ -877,12 +1082,23 @@ export function SettingsPage() {
             <LlamaCppEndpoint />
           </Section>
 
+          {/* Provider / model preference — the authoritative engine choice */}
+          <Section title="Provider & model">
+            <ProviderModelPanel />
+          </Section>
+          </>
+          )}
+
           {/* System access (opt-in, audited OS control) */}
+          {category === 'system' && (
           <Section title="System access">
             <SystemAccessPanel />
           </Section>
+          )}
 
           {/* Models */}
+          {category === 'models' && (
+          <>
           <Section title="Models">
             <SettingRow label="Local models (Ollama)" description="Models available for local inference">
               <OllamaModelList />
@@ -926,8 +1142,12 @@ export function SettingsPage() {
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
           </Section>
+          </>
+          )}
 
           {/* Memory */}
+          {category === 'memory' && (
+          <>
           <Section title="Memory">
             <MemoryStatusRow status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
             <SettingRow label="Use memory context" description="Automatically inject relevant memories into conversations">
@@ -1023,8 +1243,11 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+          </>
+          )}
 
           {/* Model defaults */}
+          {category === 'inference' && (
           <Section title="Model Defaults">
             <SettingRow label="Temperature" description={`${settings.temperature}`}>
               <input
@@ -1049,8 +1272,10 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+          )}
 
           {/* Speech */}
+          {category === 'speech' && (
           <Section title="Speech">
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
@@ -1145,8 +1370,11 @@ export function SettingsPage() {
               </div>
             )}
           </Section>
+          )}
 
           {/* Data */}
+          {category === 'data' && (
+          <>
           <Section title="Data">
             <SettingRow label="Conversations" description={`${conversations.length} stored locally`}>
               <div className="flex gap-2">
@@ -1219,8 +1447,11 @@ export function SettingsPage() {
               </button>
             </SettingRow>
           </Section>
+          </>
+          )}
 
           {/* About */}
+          {category === 'about' && (
           <Section title="About">
             <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
               <p className="mb-2">
@@ -1249,6 +1480,9 @@ export function SettingsPage() {
               </div>
             </div>
           </Section>
+          )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

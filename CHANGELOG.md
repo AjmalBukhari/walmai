@@ -3,6 +3,34 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.5.0] — 2026-12-13
+
+### Added
+- **Custom window chrome (desktop)**: the pywebview window runs frameless on
+  Windows with WalmAI-styled minimize / maximize-restore / close controls
+  (`WindowControls.tsx` + `windowControls.ts` bridge), native title-bar drag
+  (WM_NCLBUTTONDOWN + HTCAPTION) from the header and home backdrop, and real
+  edge-resize via a Win32 hit test (`_WindowApi` in `desktop.py`).
+- **Orb-only home**: the `/` route is now the pure voice-first screen — orb
+  (click opens the console), mic on/off, live mic visualizer; no top bar, nav
+  rail or quick actions on home.
+- **Settings master-detail redesign**: category rail on the left (tabs on
+  mobile) — Identity, Appearance, Connection, Inference, System access,
+  Models & keys, Memory, Speech, Data, About.
+- **Provider / model preference**: Settings → Inference → Provider & model
+  (`GET/POST /v1/walmai/inference/provider`, engine list from the live
+  OpenJarvis registry). The chosen provider is authoritative — the server
+  never silently substitutes another engine, and a user-chosen model is kept
+  (with an honest warning) instead of being swapped out.
+- **Rust memory extension built** (`openjarvis_rust` via the GNU toolchain):
+  fixes the Memory backend 503 — store / search / stats verified live.
+
+### Changed
+- Default identity shows **WalmAI** everywhere until the user picks a name;
+  the stored test name was reset so first-run branding is clean.
+- All remaining UI strings English (command trigger placeholder, name
+  validation errors).
+
 ## [0.4.0] — 2026-12-13
 
 ### Added

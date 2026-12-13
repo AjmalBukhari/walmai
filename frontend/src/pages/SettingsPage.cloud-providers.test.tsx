@@ -6,7 +6,7 @@ describe('desktop cloud provider settings', () => {
     vi.stubGlobal('localStorage', { getItem: () => null });
     vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
     const { SettingsPage } = await import('./SettingsPage');
-    const html = renderToStaticMarkup(<SettingsPage />);
+    const html = renderToStaticMarkup(<SettingsPage initialCategory="models" />);
 
     expect(html).toContain('Atlas Cloud');
     const atlasKeyInput = html.match(/<input[^>]*placeholder="Atlas Cloud API key"[^>]*>/)?.[0];

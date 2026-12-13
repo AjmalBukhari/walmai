@@ -517,3 +517,57 @@ def set_llamacpp(body: LlamaCppBody) -> JSONResponse:
             "restart_required": True,
         }
     )
+
+
+class ProviderBody(BaseModel):
+    provider: str = Field(default="", max_length=120)
+    model: str = Field(default="", max_length=200)
+
+
+@router.get("/inference/provider")
+def get_provider() -> JSONResponse:
+    """Current provider/model preference + the engines WalmAI can route to.
+
+    ``engines`` lists every engine key registered in OpenJarvis (the values
+    the provider field accepts). ``active`` is what the running server would
+    use right now (empty until restart applies a new provider).
+    """
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    engines: list[str] = []
+    try:
+        import openjarvis.engine  # noqa: F401  (triggers engine registration)
+        from openjarvis.core.registry import EngineRegistry
+
+        engines = sorted(EngineRegistry.keys())
+    except Exception:
+        engines = []
+    return JSONResponse(
+        {
+            "provider": cfg.inference.provider,
+            "model": cfg.inference.model,
+            "engines": engines,
+        }
+    )
+
+
+@router.post("/inference/provider")
+def set_provider(body: ProviderBody) -> JSONResponse:
+    """Persist the user-chosen provider/model. An explicit provider is
+    authoritative: the server will NOT silently substitute another engine.
+    Restart required (engines are constructed at startup)."""
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    cfg.inference.provider = body.provider.strip()
+    cfg.inference.model = body.model.strip()
+    wconfig.save_config(cfg)
+    return JSONResponse(
+        {
+            "ok": True,
+            "provider": cfg.inference.provider,
+            "model": cfg.inference.model,
+            "restart_required": True,
+        }
+    )
