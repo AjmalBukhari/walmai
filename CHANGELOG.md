@@ -16,6 +16,11 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   FPS / inference-time stats, camera picker, confidence threshold, start/stop.
 - Vision dependencies declared in `pyproject.toml`
   (`opencv-python-headless`, `onnxruntime`).
+- **Android: full permission set** — camera, location (fine/coarse), contacts,
+  phone state, media (granular on API 33+ / legacy storage below),
+  notifications, vibration, wake lock, Bluetooth headsets, Wi-Fi state;
+  `MainActivity` now requests every dangerous permission at runtime so the
+  phone grants real access (denials degrade gracefully — the app stays usable).
 
 ### Changed
 - **Name defaults audit**: no Jarvis/Ultron/Friday/Alexa-style names are
