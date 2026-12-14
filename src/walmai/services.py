@@ -61,11 +61,20 @@ def _is_hud(port: int) -> bool:
         return False
 
 
+#: Single-generation rotation cap for the services log (bytes).
+_LOG_MAX_BYTES = 20 * 1024 * 1024
+
+
 def services_log():
     from walmai.config import state_dir
 
     p = state_dir() / "desktop-services.log"
     p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if p.exists() and p.stat().st_size > _LOG_MAX_BYTES:
+            p.replace(p.with_name(p.name + ".old"))  # rotate, keep one generation
+    except OSError:
+        pass
     return open(p, "ab")  # noqa: SIM115 — lives as long as the children
 
 

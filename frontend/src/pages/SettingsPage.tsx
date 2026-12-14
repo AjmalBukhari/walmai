@@ -43,6 +43,8 @@ import {
   stopConversation,
   fetchVoiceEngines,
   setVoiceBackend,
+  fetchVoiceDevices,
+  fetchVisionCameras,
   fetchHotkey,
   setHotkey,
   fetchWakeStatus,
@@ -50,6 +52,8 @@ import {
   stopWakeWord,
   type ConversationStatus,
   type VoiceEngines,
+  type AudioDevices,
+  type CameraScan,
   type HotkeyStatus,
   type WakeStatus,
   type InferenceSource,
@@ -676,6 +680,9 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
   // WalmAI voice control (v0.9.0): engines, conversation mode, wake word, hotkey
   const [engines, setEngines] = useState<VoiceEngines | null>(null);
+  // Hardware truth (v0.11.0): real audio devices + real camera scan
+  const [devices, setDevices] = useState<AudioDevices | null>(null);
+  const [camScan, setCamScan] = useState<CameraScan | null>(null);
   const [conv, setConv] = useState<ConversationStatus | null>(null);
   const [wake, setWake] = useState<WakeStatus | null>(null);
   const [hotkey, setHotkeyState] = useState<HotkeyStatus | null>(null);
@@ -792,10 +799,12 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
           setHotkeyDraft((d) => d ?? h.combo);
         }
       }).catch(() => undefined);
+      fetchVisionCameras().then((c) => { if (alive) setCamScan(c); }).catch(() => undefined);
     };
     const loadLive = () => {
       fetchConversationStatus().then((c) => { if (alive) setConv(c); }).catch(() => undefined);
       fetchWakeStatus().then((w) => { if (alive) setWake(w); }).catch(() => undefined);
+      fetchVoiceDevices().then((d) => { if (alive) setDevices(d); }).catch(() => undefined);
     };
     loadEngines();
     loadLive();
@@ -1424,6 +1433,33 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
           {category === 'speech' && (
           <>
           <Section title="Speech">
+            <SettingRow label="Hardware" description="Real device state — nothing simulated; plug a mic/camera in and it shows up live">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs"
+                  style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+                  title={devices?.default_input ? `Default input: ${devices.default_input}` : devices?.error ?? 'checking…'}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: devices ? (devices.has_input ? 'var(--color-success)' : 'var(--color-text-tertiary)') : 'var(--color-border)' }} />
+                  {devices ? (devices.has_input ? `${devices.inputs.length} mic input${devices.inputs.length === 1 ? '' : 's'}` : 'no microphone — voice input unavailable') : 'checking…'}
+                </span>
+                <span
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs"
+                  style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: devices ? (devices.has_output ? 'var(--color-success)' : 'var(--color-text-tertiary)') : 'var(--color-border)' }} />
+                  {devices ? `${devices.outputs.length} speaker output${devices.outputs.length === 1 ? '' : 's'}` : 'checking…'}
+                </span>
+                <span
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs"
+                  style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}
+                  title={camScan && camScan.cameras.length ? `Camera indices: ${camScan.cameras.join(', ')}` : 'no camera found on indices 0-3'}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: camScan ? (camScan.count > 0 ? 'var(--color-success)' : 'var(--color-text-tertiary)') : 'var(--color-border)' }} />
+                  {camScan ? (camScan.count > 0 ? `${camScan.count} camera${camScan.count === 1 ? '' : 's'}` : 'no camera') : 'scanning…'}
+                </span>
+              </div>
+            </SettingRow>
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
                 onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}

@@ -669,6 +669,18 @@ _TTS_BACKENDS = ("edge", "voicestudio", "auto")
 _STT_BACKENDS = ("faster-whisper", "voicestudio")
 
 
+@router.get("/voice/devices")
+def voice_devices() -> JSONResponse:
+    """Honest audio hardware: the input/output devices that actually exist.
+
+    ``has_input=false`` means no microphone — the voice loop will back off
+    honestly; the UI surfaces this instead of pretending.
+    """
+    from walmai import voice
+
+    return JSONResponse(voice.device_report())
+
+
 @router.get("/voice/engines")
 def voice_engines() -> JSONResponse:
     from walmai import voice

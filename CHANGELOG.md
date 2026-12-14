@@ -3,6 +3,30 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.11.0] — 2026-12-14
+
+### Added
+- **Hardware-truth endpoints**: `GET /v1/walmai/voice/devices` (real
+  sounddevice enumeration — input/output devices, channels, default input)
+  and `GET /v1/walmai/vision/cameras` (honest scan of camera indices 0-3,
+  a frame is actually read to confirm each device). Settings → Speech now
+  shows live hardware chips (mic / speakers / camera): a degraded machine
+  says so instead of pretending.
+- **Home no-mic honesty**: when no audio input device exists, the home
+  screen states "no microphone detected — voice input unavailable (speech
+  output works)" right under the mic button.
+- **Services log rotation**: `desktop-services.log` rotates to `.log.old`
+  at 20 MB (single generation) instead of growing unbounded (it had reached
+  53 MB).
+- **Smoke suite**: +2 checks (voice/devices, vision/cameras) — 51 total.
+- **Tests**: `tests/test_hardware_report.py` (+6) — route shape, wiring
+  with fakes, and the never-raise guarantee of the device report.
+
+### Changed
+- Chat verified live end-to-end against the local model server (real
+  completion round trip); TTS "Test voice" path confirmed real
+  (`POST /v1/walmai/speak` → WAV blob → playback).
+
 ## [0.10.0] — 2026-12-14
 
 ### Changed

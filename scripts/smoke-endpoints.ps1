@@ -62,6 +62,7 @@ $getEndpoints = @(
     '/v1/walmai/inference/provider', '/v1/walmai/browser/status',
     '/v1/walmai/vision/status', '/v1/walmai/conversation/status',
     '/v1/walmai/voice/engines', '/v1/walmai/hotkey',
+    '/v1/walmai/voice/devices', '/v1/walmai/vision/cameras',
     '/v1/speech/health', '/v1/speech/tts/health'
 )
 foreach ($p in $getEndpoints) {

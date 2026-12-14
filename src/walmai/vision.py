@@ -67,6 +67,38 @@ def model_path() -> Path:
     return models_dir() / MODEL_FILENAME
 
 
+def scan_cameras(max_index: int = 4) -> list[int]:
+    """Honest camera probe: which of indices 0..max_index-1 actually opens.
+
+    Uses OpenCV's DirectShow backend on Windows (fast); each candidate is
+    opened and one frame is read to confirm the device really delivers.
+    Returns the working indices — empty list when there is no camera.
+    Never raises.
+    """
+    try:
+        import cv2
+    except ImportError:
+        return []
+    found: list[int] = []
+    for idx in range(max(0, max_index)):
+        cap = None
+        try:
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(idx)
+            if cap.isOpened():
+                ok, _frame = cap.read()
+                if ok:
+                    found.append(idx)
+        except Exception:
+            pass
+        finally:
+            try:
+                if cap is not None:
+                    cap.release()
+            except Exception:
+                pass
+    return found
+
+
 @dataclass
 class Detection:
     """One detected object, normalised to the source frame (0..1)."""

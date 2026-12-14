@@ -304,6 +304,52 @@ def voicestudio_status() -> dict:
         return {"reachable": False, "url": url, "error": str(exc)}
 
 
+def device_report() -> dict:
+    """Honest audio hardware report — real sounddevice enumeration, never faked.
+
+    ``inputs``/``outputs`` list the devices that actually exist (index, name,
+    channels); ``has_input`` is the truth the voice loop lives or dies by.
+    """
+    try:
+        import sounddevice as sd
+
+        devs = sd.query_devices()
+        inputs = [
+            {"index": i, "name": str(d.get("name", "")), "channels": int(d.get("max_input_channels", 0))}
+            for i, d in enumerate(devs)
+            if d.get("max_input_channels", 0) > 0
+        ]
+        outputs = [
+            {"index": i, "name": str(d.get("name", "")), "channels": int(d.get("max_output_channels", 0))}
+            for i, d in enumerate(devs)
+            if d.get("max_output_channels", 0) > 0
+        ]
+        default_input: str | None = None
+        try:
+            di = sd.default.device
+            in_idx = di[0] if isinstance(di, (tuple, list)) else di
+            if in_idx is not None and 0 <= int(in_idx) < len(devs):
+                default_input = str(devs[int(in_idx)].get("name", ""))
+        except Exception:
+            pass
+        return {
+            "inputs": inputs,
+            "outputs": outputs,
+            "has_input": bool(inputs),
+            "has_output": bool(outputs),
+            "default_input": default_input,
+        }
+    except Exception as exc:  # noqa: BLE001 — honest diagnostics, never fatal
+        return {
+            "inputs": [],
+            "outputs": [],
+            "has_input": False,
+            "has_output": False,
+            "default_input": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+
 def _synth_sapi(
     text: str,
     voice: str | None = None,

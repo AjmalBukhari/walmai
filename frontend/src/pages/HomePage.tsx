@@ -25,7 +25,9 @@ import {
   fetchConversationStatus,
   startConversation,
   stopConversation,
+  fetchVoiceDevices,
   type ConversationStatus,
+  type AudioDevices,
 } from '../lib/api';
 import { streamChat } from '../lib/sse';
 import { toast } from 'sonner';
@@ -74,6 +76,17 @@ export function HomePage() {
   // ---- conversation mode (the voice assistant, merged into home) -------------
   const [conv, setConv] = useState<ConversationStatus | null>(null);
   const [convBusy, setConvBusy] = useState(false);
+  const [devices, setDevices] = useState<AudioDevices | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      fetchVoiceDevices().then((d) => { if (alive) setDevices(d); }).catch(() => undefined);
+    };
+    load();
+    const id = setInterval(load, 5000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -429,6 +442,15 @@ export function HomePage() {
                   ? `stopped: ${conv.stopped_reason}${conv.error ? ` · ${conv.error}` : ''}`
                   : `${orbState} · click the orb for the console`}
             </div>
+            {devices && !devices.has_input && (
+              <div
+                className="hud-mono text-center max-w-md"
+                style={{ fontSize: '0.6875rem', color: 'var(--color-error, #ef4444)' }}
+                title="Connect a microphone to enable voice input"
+              >
+                no microphone detected — voice input unavailable (speech output works)
+              </div>
+            )}
           </div>
         </main>
       </div>

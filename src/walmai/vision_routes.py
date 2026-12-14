@@ -35,6 +35,14 @@ def get_status() -> JSONResponse:
     return JSONResponse(vision.service.status())
 
 
+@router.get("/cameras")
+def get_cameras() -> JSONResponse:
+    """Honest camera probe: scans indices 0-3 and reports which ones really
+    open and deliver a frame. Empty list = no camera on this machine."""
+    found = vision.scan_cameras()
+    return JSONResponse({"cameras": found, "count": len(found)})
+
+
 @router.post("/start")
 def post_start(body: StartBody) -> JSONResponse:
     try:

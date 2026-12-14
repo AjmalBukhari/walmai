@@ -1299,6 +1299,32 @@ export async function setVoiceBackend(backend: {
   return res.json();
 }
 
+export interface AudioDevices {
+  inputs: Array<{ index: number; name: string; channels: number }>;
+  outputs: Array<{ index: number; name: string; channels: number }>;
+  has_input: boolean;
+  has_output: boolean;
+  default_input: string | null;
+  error?: string;
+}
+
+export async function fetchVoiceDevices(): Promise<AudioDevices> {
+  const res = await apiFetch('/v1/walmai/voice/devices');
+  if (!res.ok) throw new Error(`Voice devices failed: ${res.status}`);
+  return res.json();
+}
+
+export interface CameraScan {
+  cameras: number[];
+  count: number;
+}
+
+export async function fetchVisionCameras(): Promise<CameraScan> {
+  const res = await apiFetch('/v1/walmai/vision/cameras');
+  if (!res.ok) throw new Error(`Camera scan failed: ${res.status}`);
+  return res.json();
+}
+
 export interface HotkeyStatus {
   combo: string;
   configured: string;
