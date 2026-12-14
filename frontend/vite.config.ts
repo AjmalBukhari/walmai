@@ -3,10 +3,15 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { readFileSync } from 'fs';
 
-// VITE_SUPABASE_ANON_KEY is intentionally NOT required here: a missing key
-// disables the savings leaderboard at runtime (see src/lib/supabase.ts) rather
-// than failing the build, so the package/app stays publishable without it.
+// The app version shown in Settings → Updates / About comes straight from
+// package.json — one source of truth, bumped once per release.
+const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, './package.json'), 'utf8'));
+
+// WalmAI is local-first: the frontend NEVER contacts an update/telemetry
+// server. There is no leaderboard and no analytics upload — savings figures
+// stay on this device (see src/lib/store.ts and the /v1/savings endpoint).
 // ultron gui sets the proxy target without exposing an absolute API URL to the
 // browser, so requests stay on Vite's origin even on a custom frontend port.
 const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
@@ -14,6 +19,9 @@ const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
   || 'http://localhost:8000';
 
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './src'),

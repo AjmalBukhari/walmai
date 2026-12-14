@@ -3,6 +3,63 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.12.0] — 2026-12-15
+
+### Added
+- **Models & Keys (merged)**: Settings loses the separate Connection and
+  Inference categories — everything inference-related now lives under one
+  "Models & Keys" page: a professional provider dropdown (OpenAI, Anthropic,
+  Google Gemini, OpenRouter + every local engine), per-provider fields
+  (API key / server URL / model), a real **Test connection** button
+  (`POST /v1/walmai/inference/test` — server-side network check that lists
+  the provider's models and measures latency), connection status rows, model
+  defaults, the Ollama model list, cloud key status and tool keys.
+- **Colour schemes (Appearance)**: seven accent schemes (Cyan, Ember,
+  Violet, Emerald, Amber, Rose, Blue) override every accent CSS custom
+  property on `<html>`, and the overlay orb follows 1:1 via the new
+  `GET/POST /v1/walmai/orb-color` endpoint → `desktop.orb_color` → a
+  config watcher thread re-renders the orb in the new colour live.
+- **Memory tuning persists**: `POST /v1/memory/config` (OpenJarvis) writes
+  `[memory]` default_backend / context_top_k / context_min_score /
+  context_max_tokens and `[agent].context_from_memory` through tomlkit and
+  updates the live config — memory settings now survive restarts.
+- **Real GPU temperature**: telemetry serves the actual GPU temperature via
+  NVML (pynvml) when an NVIDIA GPU is present; CPU temperature appears only
+  when WMI permits it (honest hiding otherwise).
+- **Native memory extension made reproducible**: `openjarvis-rust` moved
+  into a documented `native` dependency group so `uv sync` never strips it.
+
+### Changed
+- **Cost Comparison is now server truth**: the System panel renders the
+  backend's `savings.per_provider` figures (single source of truth, real
+  provider rates from `openjarvis.server.savings`) instead of recomputing
+  with frontend-hardcoded prices; the frontend `CLOUD_PRICING` table is
+  deleted.
+- **Leaderboard removed completely**: OptInModal, analytics, supabase
+  client, savings upload and the Share Your Savings toggle are gone — no
+  name/email/usage ever leaves the device. Local usage accounting (Session
+  stats) remains, powered by `/v1/savings`.
+- **Orb transparency fixed**: near-black frame pixels are mapped to the
+  exact `-transparentcolor` key (#010203), so the overlay no longer shows
+  a black box on Windows regardless of tkinter alpha support.
+- **Activity log persists**: log entries are stored in localStorage (capped
+  at 500) and survive restarts.
+- **Updates section is honest**: the desktop app never phones home — the
+  page explains manual release updates and only shows the auto-update
+  controls on Tauri builds where they actually work. Current version is
+  injected from package.json (`__APP_VERSION__`).
+- **About links are real**: OpenJarvis (github.com/open-jarvis/OpenJarvis +
+  its docs site) and OpenUltron (github.com/codeWithNitish01/OpenUltron).
+- **Identity test text is English** (was Hinglish); Workflow vs Knowledge
+  explained on the Workflows and Data Sources pages.
+- Provider base URLs entered in Settings reach the engine at startup
+  (mirrored into `config.engine.*_host`, `/v1` normalised) so custom
+  endpoints actually serve.
+
+### Verified
+- pytest 198 passed (walmai) · OpenJarvis server/memory/telemetry 1088
+  passed · vitest 118 passed · tsc clean · vite build clean.
+
 ## [0.11.0] — 2026-12-14
 
 ### Added

@@ -2348,6 +2348,12 @@ export function DataSourcesPage() {
         <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
           Connect personal data so the assistant can search across everything, and set up messaging channels to chat from your phone.
         </p>
+        <div className="text-xs mt-3 max-w-2xl" style={{ color: 'var(--color-text-tertiary)', lineHeight: 1.6, borderLeft: '3px solid var(--color-accent)', paddingLeft: '0.75rem' }}>
+          <strong style={{ color: 'var(--color-text)' }}>Knowledge vs Workflows:</strong> this page is <em>what your AI
+          knows</em> — the information it retrieves from your documents, feeds and services when answering. The{' '}
+          <strong style={{ color: 'var(--color-text)' }}>Workflows</strong> page is <em>what your AI does</em> — automated
+          step pipelines that run actions in order. Connect sources here; build automation there.
+        </div>
       </header>
 
       <div

@@ -265,6 +265,25 @@ def main(argv: list[str] | None = None) -> None:
 
     threading.Thread(target=_watch_name, daemon=True, name="orb-name-watch").start()
 
+    # Colour bridge: the orb follows the configured theme colour
+    # (desktop.orb_color) — file-backed config, 1 Hz poll, so a change made
+    # from the Settings UI recolours the overlay within a second.
+    def _watch_orb_color() -> None:
+        last: list = [None]
+        while not stop_event.is_set():
+            try:
+                from walmai.config import load_config as _lc
+
+                cur = (_lc().desktop.orb_color or "").strip().lower()
+                if cur and cur != last[0]:
+                    last[0] = cur
+                    orb.set_theme_color(cur)
+            except Exception:
+                pass
+            time.sleep(1.0)
+
+    threading.Thread(target=_watch_orb_color, daemon=True, name="orb-color-watch").start()
+
     # ---- 4. Tray ---------------------------------------------------------
     tray_ref: list = []
 

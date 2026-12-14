@@ -24,7 +24,9 @@ import numpy as np
 
 _MESH: dict = {}
 
-# Ultron's state colours, verbatim — the orb *is* Ultron's circle.
+# Ultron's state colours, verbatim — the orb *is* Ultron's circle. These are
+# the DEFAULTS; the live orb derives its state colours from the configured
+# theme colour (``desktop.orb_color``) via ``theme_colors`` below.
 COLORS: dict[str, tuple[int, int, int]] = {
     "idle": (255, 40, 30),
     "hearing": (255, 70, 50),
@@ -35,6 +37,50 @@ COLORS: dict[str, tuple[int, int, int]] = {
     "starting": (110, 110, 110),
 }
 ACTIVE = ("hearing", "thinking", "speaking")
+
+# The see-through key colour of the overlay window (``-transparentcolor``).
+# Windows tkinter does not reliably honour a PhotoImage alpha channel, so the
+# transparency is done the robust way: every near-black background pixel of a
+# rendered frame is mapped to EXACTLY this RGB, which the window then makes
+# see-through (and click-through).
+KEY_RGB: tuple[int, int, int] = (1, 2, 3)  # #010203
+
+
+def parse_hex_rgb(hexstr: str) -> tuple[int, int, int] | None:
+    """Parse ``#rrggbb`` (or ``rrggbb``) into an RGB triple, or None."""
+    import re as _re
+
+    m = _re.match(r"^#?([0-9a-fA-F]{6})$", (hexstr or "").strip())
+    if not m:
+        return None
+    v = int(m.group(1), 16)
+    return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
+
+def theme_colors(base: tuple[int, int, int]) -> dict[str, tuple[int, int, int]]:
+    """Derive the seven orb state colours from one theme colour.
+
+    Same shape as the classic Ultron palette: dim idle, brighter hearing,
+    amber-blended thinking, brightest speaking, muted paused/starting,
+    purple error — but every warm state follows the user's theme colour.
+    """
+
+    def scale(f: float) -> tuple[int, int, int]:
+        return tuple(min(255, max(0, int(c * f))) for c in base)  # type: ignore[return-value]
+
+    def mix(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+        return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))  # type: ignore[return-value]
+
+    amber = (255, 150, 30)
+    return {
+        "idle": scale(0.85),
+        "hearing": scale(1.05),
+        "thinking": mix(base, amber, 0.45),
+        "speaking": scale(1.2),
+        "paused": (110, 110, 110),
+        "error": (180, 0, 200),
+        "starting": (110, 110, 110),
+    }
 
 
 def _mesh(shell: int = 260, inner: int = 80, links: int = 3):
@@ -139,10 +185,25 @@ def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
             (c - hr, c - hr, c + hr, c + hr), fill=tuple(int(v * 0.35) for v in rgb)
         )
         img = ImageChops.add(img, haze.filter(ImageFilter.GaussianBlur(big * 0.12)))
+        arr = np.array(img)
+        img = Image.fromarray(arr, "RGB")
         out = img.convert("RGBA")
         alpha = img.convert("L").point(lambda v: 0 if v < 8 else min(255, int(v * 1.7)))
         out.putalpha(alpha)
-        frames.append(out.resize((size, size), Image.LANCZOS))
+        small = out.resize((size, size), Image.LANCZOS)
+        # Transparency, done the robust Windows way: tkinter's canvas does not
+        # reliably honour the PhotoImage alpha channel, but ``-transparentcolor``
+        # matches an EXACT colour. Map every near-black background pixel to the
+        # key colour so the area around the orb is truly see-through (no black
+        # box), while the bright web/core/haze keep their own colours.
+        # NOTE: this must run AFTER the LANCZOS resize — resampling blends and
+        # re-rounds pixels, which would shift exact key pixels back to (0,0,0).
+        sarr = np.array(small)
+        near_black = sarr[:, :, :3].max(axis=2) < 8
+        sarr[near_black, 0] = KEY_RGB[0]
+        sarr[near_black, 1] = KEY_RGB[1]
+        sarr[near_black, 2] = KEY_RGB[2]
+        frames.append(Image.fromarray(sarr, "RGBA"))
     return frames
 
 
@@ -178,6 +239,17 @@ class OrbWidget:
         self.label = label
         self.on_open = on_open
         self.on_hide = on_hide
+        # Theme-driven state colours: start from the configured orb colour so
+        # the overlay follows the user's accent scheme from the first frame.
+        self._colors: dict[str, tuple[int, int, int]] = dict(COLORS)
+        try:
+            from walmai.config import load_config
+
+            base = parse_hex_rgb(load_config().desktop.orb_color)
+            if base is not None:
+                self._colors = theme_colors(base)
+        except Exception:
+            pass
         try:
             import ctypes
 
@@ -241,9 +313,10 @@ class OrbWidget:
     # -- rendering ------------------------------------------------------------
     def _render_all(self) -> None:
         try:
+            colors = self._colors
             for st in ("idle", "starting", "paused", "hearing", "speaking", "thinking", "error"):
                 self.pil[st] = orb_frames(
-                    COLORS[st], self.SIZE, active=st in ACTIVE
+                    colors[st], self.SIZE, active=st in ACTIVE
                 )
         except Exception:
             pass
@@ -330,7 +403,7 @@ class OrbWidget:
     # -- public API ----------------------------------------------------------------
     def set_state(self, state: str) -> None:
         """Thread-safe state change (idle/hearing/thinking/speaking/paused/error)."""
-        if state in COLORS:
+        if state in self._colors:
             self.state = state
             self._frame_idx = 0
 
@@ -338,6 +411,25 @@ class OrbWidget:
         """Thread-safe rename of the label under the orb."""
         self.label = label
         self._post(lambda: self._apply_label(label))
+
+    def set_theme_color(self, hexstr: str) -> None:
+        """Thread-safe recolour: re-render every state in the new theme colour."""
+        base = parse_hex_rgb(hexstr)
+        if base is None:
+            return
+        self._colors = theme_colors(base)
+        self._post(lambda: self._apply_theme())
+
+    def _apply_theme(self) -> None:
+        try:
+            self.canvas.itemconfig(
+                self._text, fill="#%02x%02x%02x" % self._colors["idle"]
+            )
+        except Exception:
+            pass
+        # Full re-render off the Tk thread (takes a couple of seconds; the
+        # tick loop keeps showing the old frames until each state swaps).
+        threading.Thread(target=self._render_all, daemon=True, name="orb-recolour").start()
 
     def show(self) -> None:
         self._post(self._deiconify)
@@ -372,7 +464,7 @@ class OrbWidget:
         )
         self._text = self.canvas.create_text(
             self.SIZE // 2, ty, text=self.label,
-            fill="#%02x%02x%02x" % COLORS["idle"], font=font,
+            fill="#%02x%02x%02x" % self._colors["idle"], font=font,
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = self._load_pos() or (sw - self.SIZE - 24, sh - self.SIZE - 90)

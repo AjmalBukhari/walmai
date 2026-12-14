@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Palette,
-  Globe,
   Cpu,
   Database,
   Info,
@@ -13,7 +12,6 @@ import {
   Upload,
   Trash2,
   Mic,
-  Key,
   Search,
   Brain,
   RefreshCw,
@@ -23,14 +21,16 @@ import {
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { aiName } from '../lib/walmai';
 import { IdentityPanel } from '../components/IdentityPanel';
+import { InferenceProviderPanel } from '../components/InferenceProviderPanel';
+import { ACCENT_SCHEMES, type AccentScheme } from '../lib/accent';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
   fetchSpeechHealth,
   fetchTtsHealth,
   getMemoryStats,
-  getInferenceSource,
-  setInferenceSource,
+  getMemoryConfig,
+  saveMemoryConfig,
   getCloudKeyStatus,
   saveCloudKey,
   fetchToolCredentialStatus,
@@ -56,20 +56,16 @@ import {
   type CameraScan,
   type HotkeyStatus,
   type WakeStatus,
-  type InferenceSource,
   type MemoryStats,
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { toast } from 'sonner';
 import {
-  fetchLlamaCpp,
-  setLlamaCpp,
-  fetchProvider,
-  setProvider,
   fetchSystemInfo,
   setSystemAccess,
   takeScreenshot,
   fetchAudit,
+  setOrbColor,
   type SystemInfo,
   type AuditEntry,
 } from '../lib/automation';
@@ -330,10 +326,8 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 const CATEGORIES = [
   { id: 'identity', label: 'Identity', icon: User },
   { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'connection', label: 'Connection', icon: Globe },
-  { id: 'inference', label: 'Inference', icon: Cpu },
+  { id: 'models', label: 'Models & Keys', icon: Cpu },
   { id: 'system', label: 'System access', icon: Shield },
-  { id: 'models', label: 'Models & keys', icon: Key },
   { id: 'memory', label: 'Memory', icon: Database },
   { id: 'speech', label: 'Speech', icon: Mic },
   { id: 'data', label: 'Data', icon: Download },
@@ -357,211 +351,6 @@ const settingsInputStyle: React.CSSProperties = {
   width: 260,
 };
 
-function LlamaCppEndpoint() {
-  const [host, setHost] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [keySet, setKeySet] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [loaded, setLoaded] = useState(false);
-
-  const refresh = useCallback(async () => {
-    try {
-      const s = await fetchLlamaCpp();
-      setHost(s.host);
-      setKeySet(s.api_key_set);
-    } catch {
-      /* offline — keep defaults */
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const save = async () => {
-    try {
-      const r = await setLlamaCpp({ host: host.trim(), api_key: apiKey.trim() });
-      setKeySet(r.api_key_set);
-      setApiKey('');
-      setMsg('Saved — restart the WalmAI server to use this endpoint.');
-      toast.success('llama.cpp endpoint saved');
-      await refresh();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Save failed');
-      toast.error(err instanceof Error ? err.message : 'Save failed');
-    }
-  };
-
-  const clear = async () => {
-    try {
-      await setLlamaCpp({ clear: true });
-      setHost('');
-      setKeySet(false);
-      setMsg('Cleared — restart the WalmAI server to use engine defaults.');
-      toast.success('llama.cpp endpoint cleared');
-      await refresh();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Clear failed');
-    }
-  };
-
-  return (
-    <>
-      <SettingRow
-        label="llama.cpp host"
-        description="Custom llama.cpp server URL (e.g. http://127.0.0.1:8080). Empty = engine default. Applies after restart."
-      >
-        <input
-          type="text"
-          value={host}
-          onChange={(e) => { setHost(e.target.value); setMsg(''); }}
-          placeholder="http://127.0.0.1:8080"
-          style={settingsInputStyle}
-        />
-      </SettingRow>
-      <SettingRow
-        label="API key"
-        description={keySet ? 'A key is stored — type a new one to replace it, or clear to remove.' : 'Bearer key for the endpoint (optional).'}
-      >
-        <input
-          type="password"
-          value={apiKey}
-          onChange={(e) => { setApiKey(e.target.value); setMsg(''); }}
-          placeholder={keySet ? '(stored — leave blank to keep)' : 'leave blank if none'}
-          style={settingsInputStyle}
-        />
-      </SettingRow>
-      <SettingRow label="" description={msg || (loaded ? 'Restart required after changes.' : 'loading…')}>
-        <div className="flex gap-2">
-          <button
-            onClick={() => void save()}
-            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-            style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-          >
-            Save endpoint
-          </button>
-          <button
-            onClick={() => void clear()}
-            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-            style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
-          >
-            Clear
-          </button>
-        </div>
-      </SettingRow>
-    </>
-  );
-}
-
-function ProviderModelPanel() {
-  const [provider, setProviderVal] = useState('');
-  const [model, setModelVal] = useState('');
-  const [engines, setEngines] = useState<string[]>([]);
-  const [msg, setMsg] = useState('');
-  const [loaded, setLoaded] = useState(false);
-
-  const refresh = useCallback(async () => {
-    try {
-      const s = await fetchProvider();
-      setProviderVal(s.provider || '');
-      setModelVal(s.model || '');
-      setEngines(s.engines || []);
-    } catch {
-      /* offline — keep defaults */
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const save = async () => {
-    try {
-      await setProvider({ provider: provider.trim(), model: model.trim() });
-      setMsg('Saved — restart the WalmAI server to apply.');
-      toast.success('Provider saved');
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Save failed');
-      toast.error(err instanceof Error ? err.message : 'Save failed');
-    }
-  };
-
-  const clear = async () => {
-    try {
-      await setProvider({ provider: '', model: '' });
-      setProviderVal('');
-      setModelVal('');
-      setMsg('Cleared — restart to use auto-discovery again.');
-      toast.success('Provider cleared');
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Clear failed');
-    }
-  };
-
-  return (
-    <>
-      <SettingRow
-        label="Provider"
-        description="The engine WalmAI must use. Your choice is authoritative — it is never silently swapped for another engine. Applies after restart."
-      >
-        {engines.length > 0 ? (
-          <select
-            value={provider}
-            onChange={(e) => { setProviderVal(e.target.value); setMsg(''); }}
-            style={settingsInputStyle}
-          >
-            <option value="">Auto-discover (first available engine)</option>
-            {engines.map((key) => (
-              <option key={key} value={key}>{key}</option>
-            ))}
-          </select>
-        ) : (
-          <input
-            type="text"
-            value={provider}
-            onChange={(e) => { setProviderVal(e.target.value); setMsg(''); }}
-            placeholder="e.g. ollama, nim, llamacpp"
-            style={settingsInputStyle}
-          />
-        )}
-      </SettingRow>
-      <SettingRow
-        label="Model"
-        description="The exact model id you want served. Empty = the engine's default model."
-      >
-        <input
-          type="text"
-          value={model}
-          onChange={(e) => { setModelVal(e.target.value); setMsg(''); }}
-          placeholder="e.g. llama3.1:8b-instruct-q4_K_M"
-          style={settingsInputStyle}
-        />
-      </SettingRow>
-      <SettingRow label="" description={msg || (loaded ? 'Restart required after changes.' : 'loading…')}>
-        <div className="flex gap-2">
-          <button
-            onClick={() => void save()}
-            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-            style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-          >
-            Save provider
-          </button>
-          <button
-            onClick={() => void clear()}
-            className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-            style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
-          >
-            Use auto-discovery
-          </button>
-        </div>
-      </SettingRow>
-    </>
-  );
-}
 
 function SystemAccessPanel() {
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -728,35 +517,6 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [memoryMaxTokens, setMemoryMaxTokens] = useState(() => {
     try { return parseInt(localStorage.getItem('openjarvis-memory-max-tokens') || '2048'); } catch { return 2048; }
   });
-
-  const [srcKind, setSrcKind] = useState<InferenceSource['kind']>('ollama');
-  const [customHost, setCustomHost] = useState('http://localhost:1234/v1');
-  const [customModel, setCustomModel] = useState('');
-  const [customEngine, setCustomEngine] = useState('lmstudio');
-  const [customKey, setCustomKey] = useState('');
-  const [srcMsg, setSrcMsg] = useState('');
-
-  useEffect(() => {
-    getInferenceSource().then((s) => {
-      setSrcKind(s.kind);
-      if (s.host) setCustomHost(s.host);
-      if (s.model) setCustomModel(s.model);
-      if (s.engine) setCustomEngine(s.engine);
-    }).catch(() => {});
-  }, []);
-
-  const saveSource = useCallback(async () => {
-    try {
-      if (srcKind === 'custom') {
-        await setInferenceSource({ kind: 'custom', host: customHost, model: customModel, engine: customEngine, apiKey: customKey || undefined });
-      } else {
-        await setInferenceSource({ kind: 'ollama' });
-      }
-      setSrcMsg('Saved — restart the app to apply.');
-    } catch (e: any) {
-      setSrcMsg(e?.message ?? 'Failed to save.');
-    }
-  }, [srcKind, customHost, customModel, customEngine, customKey]);
 
   const refreshMemoryStatus = useCallback(async () => {
     const requestId = ++memoryRequestId.current;
@@ -1089,6 +849,39 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
                 })}
               </div>
             </SettingRow>
+            <SettingRow label="Colour scheme" description="Changes every accent colour in WalmAI — buttons, links, highlights — and the overlay orb">
+              <div className="flex gap-2 flex-wrap items-center">
+                {ACCENT_SCHEMES.map((scheme) => {
+                  const isActive = (settings.accentScheme ?? 'default') === scheme.id;
+                  return (
+                    <button
+                      key={scheme.id}
+                      onClick={() => {
+                        updateSettings({ accentScheme: scheme.id });
+                        showSaved();
+                        // Orb overlay follows the scheme (backend persists it).
+                        setOrbColor(scheme.orb).catch(() => {});
+                      }}
+                      title={scheme.label}
+                      aria-label={`${scheme.label} colour scheme`}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer"
+                      style={{
+                        background: isActive ? 'var(--color-accent-subtle)' : 'var(--color-bg-secondary)',
+                        color: 'var(--color-text)',
+                        border: isActive ? `2px solid ${scheme.dark}` : '1px solid var(--color-border)',
+                        boxShadow: isActive ? `0 0 10px ${scheme.dark}55` : 'none',
+                      }}
+                    >
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0"
+                        style={{ background: scheme.dark, boxShadow: `0 0 6px ${scheme.dark}` }}
+                      />
+                      {scheme.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </SettingRow>
             <SettingRow label="Font size">
               <select
                 value={settings.fontSize}
@@ -1130,9 +923,13 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
           </>
           )}
 
-          {/* Connection */}
-          {category === 'connection' && (
+          {/* Models & Keys — provider dropdown + connection + keys, one place */}
+          {category === 'models' && (
           <>
+          <Section title="Inference provider">
+            <InferenceProviderPanel />
+          </Section>
+
           <Section title="Connection">
             <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>
               <div className="flex items-center gap-2">
@@ -1175,85 +972,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               />
             </SettingRow>
           </Section>
-          </>
-          )}
 
-          {/* Inference source */}
-          {category === 'inference' && (
-          <>
-          <Section title="Inference source">
-            <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
-              <select
-                value={srcKind}
-                onChange={(e) => { setSrcKind(e.target.value as InferenceSource['kind']); setSrcMsg(''); }}
-                className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-              >
-                <option value="ollama">Bundled Ollama (default)</option>
-                <option value="custom">Custom OpenAI-compatible server</option>
-              </select>
-            </SettingRow>
-            {srcKind === 'custom' && (
-              <>
-                <SettingRow label="Server URL" description="e.g. LM Studio: http://localhost:1234/v1">
-                  <input type="text" value={customHost} onChange={(e) => { setCustomHost(e.target.value); setSrcMsg(''); }} placeholder="http://localhost:1234/v1"
-                    className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
-                </SettingRow>
-                <SettingRow label="Model" description="Model id served by your endpoint">
-                  <input type="text" value={customModel} onChange={(e) => { setCustomModel(e.target.value); setSrcMsg(''); }} placeholder="qwen2.5-7b-instruct"
-                    className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
-                </SettingRow>
-                <SettingRow label="Server type" description="OpenAI-compatible engine">
-                  <select value={customEngine} onChange={(e) => { setCustomEngine(e.target.value); setSrcMsg(''); }}
-                    className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
-                    <option value="lmstudio">LM Studio</option>
-                    <option value="vllm">vLLM</option>
-                    <option value="sglang">SGLang</option>
-                    <option value="llamacpp">llama.cpp</option>
-                    <option value="mlx">MLX</option>
-                  </select>
-                </SettingRow>
-                <SettingRow label="API key (optional)" description="Only if your server requires one">
-                  <input type="password" value={customKey} onChange={(e) => { setCustomKey(e.target.value); setSrcMsg(''); }} placeholder="leave blank if none"
-                    className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
-                </SettingRow>
-              </>
-            )}
-            <SettingRow label="" description={srcMsg}>
-              <button onClick={saveSource}
-                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-                style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
-                Save inference source
-              </button>
-            </SettingRow>
-          </Section>
-
-          {/* Custom llama.cpp endpoint (WalmAI-owned, all platforms) */}
-          <Section title="Custom llama.cpp endpoint">
-            <LlamaCppEndpoint />
-          </Section>
-
-          {/* Provider / model preference — the authoritative engine choice */}
-          <Section title="Provider & model">
-            <ProviderModelPanel />
-          </Section>
-          </>
-          )}
-
-          {/* System access (opt-in, audited OS control) */}
-          {category === 'system' && (
-          <Section title="System access">
-            <SystemAccessPanel />
-          </Section>
-          )}
-
-          {/* Models */}
-          {category === 'models' && (
-          <>
           <Section title="Models">
             <SettingRow label="Local models (Ollama)" description="Models available for local inference">
               <OllamaModelList />
@@ -1297,7 +1016,40 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
           </Section>
+
+          {/* Model defaults */}
+          <Section title="Model Defaults">
+            <SettingRow label="Temperature" description={`${settings.temperature}`}>
+              <input
+                type="range"
+                min="0"
+                max="2"
+                step="0.1"
+                value={settings.temperature}
+                onChange={(e) => { updateSettings({ temperature: parseFloat(e.target.value) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
+            <SettingRow label="Max tokens" description={`${settings.maxTokens}`}>
+              <input
+                type="range"
+                min="256"
+                max="32768"
+                step="256"
+                value={settings.maxTokens}
+                onChange={(e) => { updateSettings({ maxTokens: parseInt(e.target.value) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
+          </Section>
           </>
+          )}
+
+          {/* System access (opt-in, audited OS control) */}
+          {category === 'system' && (
+          <Section title="System access">
+            <SystemAccessPanel />
+          </Section>
           )}
 
           {/* Memory */}
@@ -1399,34 +1151,6 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
             </SettingRow>
           </Section>
           </>
-          )}
-
-          {/* Model defaults */}
-          {category === 'inference' && (
-          <Section title="Model Defaults">
-            <SettingRow label="Temperature" description={`${settings.temperature}`}>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.1"
-                value={settings.temperature}
-                onChange={(e) => { updateSettings({ temperature: parseFloat(e.target.value) }); showSaved(); }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
-              />
-            </SettingRow>
-            <SettingRow label="Max tokens" description={`${settings.maxTokens}`}>
-              <input
-                type="range"
-                min="256"
-                max="32768"
-                step="256"
-                value={settings.maxTokens}
-                onChange={(e) => { updateSettings({ maxTokens: parseInt(e.target.value) }); showSaved(); }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
-              />
-            </SettingRow>
-          </Section>
           )}
 
           {/* Speech */}
@@ -1753,35 +1477,48 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
 
           {/* Updates */}
           <Section title="Updates">
-            <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
-              <button
-                onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
-                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
-                style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-              >
-                <span
-                  className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
-                  style={{
-                    background: 'white',
-                    transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
-                  }}
-                />
-              </button>
+            <SettingRow label="Current version" description={`WalmAI v${__APP_VERSION__}`}>
+              <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>v{__APP_VERSION__}</span>
             </SettingRow>
-            <SettingRow label="Check for updates" description="Manually check for a new version right now">
-              <button
-                onClick={handleCheckNow}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-                style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)', cursor: 'pointer' }}
-                disabled={updateCheckState === 'checking'}
-              >
-                <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
-                {updateCheckState === 'checking' && 'Checking...'}
-                {updateCheckState === 'available' && 'Update available — see banner above'}
-                {updateCheckState === 'latest' && 'Already up to date'}
-                {updateCheckState === 'idle' && 'Check now'}
-              </button>
+            <SettingRow
+              label="How updates work"
+              description="WalmAI is local-first: this app never phones home to an update server, and nothing is ever uploaded. New versions are published as releases — to update, download the new build (desktop installer or Android APK) and run it over the old one. Your conversations, memories, settings and API keys are stored locally and carry over untouched."
+            >
+              <span />
             </SettingRow>
+            {isTauri() && (
+              <>
+                <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes (Tauri desktop builds only)">
+                  <button
+                    onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
+                    className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
+                    style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+                  >
+                    <span
+                      className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
+                      style={{
+                        background: 'white',
+                        transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
+                      }}
+                    />
+                  </button>
+                </SettingRow>
+                <SettingRow label="Check for updates" description="Manually check for a new version right now">
+                  <button
+                    onClick={handleCheckNow}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                    style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)', cursor: 'pointer' }}
+                    disabled={updateCheckState === 'checking'}
+                  >
+                    <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
+                    {updateCheckState === 'checking' && 'Checking...'}
+                    {updateCheckState === 'available' && 'Update available — see banner above'}
+                    {updateCheckState === 'latest' && 'Already up to date'}
+                    {updateCheckState === 'idle' && 'Check now'}
+                  </button>
+                </SettingRow>
+              </>
+            )}
           </Section>
           </>
           )}
@@ -1796,22 +1533,30 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 WalmAI is built on open-source components (Apache-2.0) — see ATTRIBUTION.md.
               </p>
-              <div className="flex gap-3 mt-3 text-xs">
+              <div className="flex gap-3 mt-3 text-xs flex-wrap">
                 <a
-                  href="https://openjarvis.stanford.edu/"
+                  href="https://github.com/open-jarvis/OpenJarvis"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--color-accent)' }}
                 >
-                  Project site
+                  OpenJarvis (brain) on GitHub
                 </a>
                 <a
-                  href="https://codeWithNitish01.github.io/OpenUltron/"
+                  href="https://open-jarvis.github.io/OpenJarvis/"
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: 'var(--color-accent)' }}
                 >
-                  Documentation
+                  OpenJarvis documentation
+                </a>
+                <a
+                  href="https://github.com/codeWithNitish01/OpenUltron"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--color-accent)' }}
+                >
+                  OpenUltron (voice) on GitHub
                 </a>
               </div>
             </div>

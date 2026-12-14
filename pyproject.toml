@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "walmai"
-version = "0.11.0"
+version = "0.12.0"
 description = "WalmAI — a personal voice AI assistant: OpenJarvis brain + OpenUltron voice, with your own AI name"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -61,11 +61,18 @@ wakeword = ["openwakeword>=0.6"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.4"]
 voice-cloud = ["openai>=1.30"]
 
+# The native memory extension (BM25/FAISS) built from the local OpenJarvis
+# Rust workspace. Kept in a dependency group so plain `uv sync` never strips
+# it: sync with `--group native` (see scripts/build-release.ps1 / README).
+[dependency-groups]
+native = ["openjarvis-rust"]
+
 [project.scripts]
 walmai = "walmai.cli:main"
 
 [tool.uv.sources]
 openjarvis = { path = "../OpenJarvis" }
+openjarvis-rust = { path = "../OpenJarvis/rust/crates/openjarvis-python" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/walmai"]

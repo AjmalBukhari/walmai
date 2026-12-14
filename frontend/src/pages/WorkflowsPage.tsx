@@ -140,6 +140,20 @@ export function WorkflowsPage() {
           </button>
         </div>
 
+        {/* What is this? — Workflow vs Knowledge, plainly explained */}
+        <div className="wm-card mb-4" style={{ padding: '0.75rem 1rem', borderLeft: '3px solid var(--color-accent)' }}>
+          <div className="text-sm font-semibold mb-1" style={{ color: 'var(--color-text)' }}>What are Workflows?</div>
+          <div className="text-xs" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
+            A <strong style={{ color: 'var(--color-text)' }}>Workflow</strong> is an automated step pipeline you build:
+            each step runs in order — an AI prompt, a tool call, a wait, a condition, or a system command — and each
+            step's result feeds the next via <code className="hud-mono">{'{placeholders}'}</code>. Use them to automate
+            repeatable jobs ("summarise this file, then translate it, then save the result").<br />
+            <strong style={{ color: 'var(--color-text)' }}>Workflows ≠ Knowledge:</strong> Workflows are <em>what the AI
+            does</em> (actions); the <strong style={{ color: 'var(--color-text)' }}>Data Sources</strong> page is <em>what
+            the AI knows</em> (information it retrieves from your documents when answering).
+          </div>
+        </div>
+
         {/* Initial context for runs */}
         <div className="wm-card mb-4" style={{ padding: '0.75rem' }}>
           <label className="hud-mono" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', display: 'block', marginBottom: 4 }}>

@@ -364,13 +364,66 @@ export async function setLlamaCpp(input: {
 // Inference — provider / model preference (authoritative engine choice)
 // ---------------------------------------------------------------------------
 
-export async function fetchProvider(): Promise<{ provider: string; model: string; engines: string[] }> {
+export interface ProviderStatus {
+  provider: string;
+  model: string;
+  base_url: string;
+  api_key_set: boolean;
+  engines: string[];
+}
+
+export async function fetchProvider(): Promise<ProviderStatus> {
   return jsonFetch('/v1/walmai/inference/provider');
 }
 
 export async function setProvider(input: {
   provider?: string;
   model?: string;
-}): Promise<{ ok: boolean; provider: string; model: string; restart_required: boolean }> {
+  base_url?: string;
+  api_key?: string;
+}): Promise<{ ok: boolean; provider: string; model: string; base_url: string; api_key_set: boolean; restart_required: boolean }> {
   return jsonFetch('/v1/walmai/inference/provider', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  provider?: string;
+  url?: string;
+  model_count?: number;
+  models?: string[];
+  error?: string;
+  latency_ms?: number;
+}
+
+/** Actually connect to the chosen provider and list its models — a real check. */
+export async function testProvider(input: {
+  provider: string;
+  base_url?: string;
+  api_key?: string;
+}): Promise<ProviderTestResult> {
+  const res = await fetch('/v1/walmai/inference/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok && body?.error) return { ok: false, error: String(body.error) };
+  return body as ProviderTestResult;
+}
+
+// ---------------------------------------------------------------------------
+// Orb overlay theme colour
+// ---------------------------------------------------------------------------
+
+export async function fetchOrbColor(): Promise<string> {
+  const body = await jsonFetch<{ color: string }>('/v1/walmai/orb-color');
+  return body.color;
+}
+
+export async function setOrbColor(color: string): Promise<string> {
+  const body = await jsonFetch<{ ok: boolean; color: string }>('/v1/walmai/orb-color', {
+    method: 'POST',
+    body: JSON.stringify({ color }),
+  });
+  return body.color;
 }

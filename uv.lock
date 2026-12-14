@@ -1321,6 +1321,11 @@ desktop-native = [{ name = "openjarvis-rust", directory = "../OpenJarvis/rust/cr
 dev = [{ name = "maturin", specifier = ">=1.12.6" }]
 
 [[package]]
+name = "openjarvis-rust"
+version = "0.1.0"
+source = { directory = "../OpenJarvis/rust/crates/openjarvis-python" }
+
+[[package]]
 name = "opentelemetry-api"
 version = "1.46.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2471,7 +2476,7 @@ wheels = [
 
 [[package]]
 name = "walmai"
-version = "0.11.0"
+version = "0.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "av" },
@@ -2515,6 +2520,11 @@ wakeword = [
     { name = "openwakeword" },
 ]
 
+[package.dev-dependencies]
+native = [
+    { name = "openjarvis-rust" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=11,<19" },
@@ -2548,6 +2558,9 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 provides-extras = ["wakeword", "dev", "voice-cloud"]
+
+[package.metadata.requires-dev]
+native = [{ name = "openjarvis-rust", directory = "../OpenJarvis/rust/crates/openjarvis-python" }]
 
 [[package]]
 name = "websockets"

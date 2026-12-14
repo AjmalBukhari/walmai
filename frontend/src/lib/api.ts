@@ -1013,27 +1013,6 @@ export async function fetchAgentTrace(agentId: string, traceId: string): Promise
 }
 
 // ---------------------------------------------------------------------------
-// Leaderboard savings submission (Supabase)
-// ---------------------------------------------------------------------------
-
-export interface SavingsSubmission {
-  anon_id: string;
-  display_name: string;
-  email: string;
-  total_calls: number;
-  total_tokens: number;
-  dollar_savings: number;
-  energy_wh_saved: number;
-  flops_saved: number;
-  token_counting_version?: number;
-}
-
-export async function submitSavings(_data: SavingsSubmission): Promise<boolean> {
-  // Leaderboard upload removed: no name/email/usage is sent to any external service.
-  return false;
-}
-
-// ---------------------------------------------------------------------------
 // Memory
 // ---------------------------------------------------------------------------
 
@@ -1124,6 +1103,22 @@ export async function getMemoryConfig(): Promise<MemoryConfig> {
   const res = await apiFetch(`/v1/memory/config`);
   if (!res.ok) throw new Error('Failed to fetch memory config');
   return res.json();
+}
+
+/** Persist memory tuning to the server config (survives restarts). */
+export async function saveMemoryConfig(update: {
+  default_backend?: string;
+  context_top_k?: number;
+  context_min_score?: number;
+  context_max_tokens?: number;
+  context_from_memory?: boolean;
+}): Promise<void> {
+  const res = await apiFetch(`/v1/memory/config`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  });
+  if (!res.ok) throw new Error(await memoryErrorDetail(res, 'Failed to save memory config'));
 }
 
 // ---------------------------------------------------------------------------

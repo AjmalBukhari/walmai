@@ -155,7 +155,7 @@ export function IdentityPanel() {
             <button
               className="wm-btn wm-btn-ghost"
               style={{ padding: '0.375rem 0.75rem', fontSize: '0.75rem' }}
-              onClick={() => void speakLine('Namaste! Main {name} hoon. Aapki awaaz test.', false)}
+              onClick={() => void speakLine('Hello! I am {name}. This is a test of my voice.', false)}
               title="Test this voice"
             >
               <Sparkles size={13} /> Test
@@ -163,7 +163,7 @@ export function IdentityPanel() {
           </div>
         </Row>
 
-        <Row label="STT language" description="speech recognition ki preferred language">
+        <Row label="STT language" description="Preferred language for speech recognition">
           <select
             className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
             style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
@@ -184,7 +184,7 @@ export function IdentityPanel() {
           </select>
         </Row>
 
-        <Row label="Speed" description={`awaaz ki raftaar — ×${identity.speed.toFixed(2)}`}>
+        <Row label="Speed" description={`Speech rate — ×${identity.speed.toFixed(2)}`}>
           <div className="flex items-center gap-2" style={{ width: 200 }}>
             <input
               type="range"

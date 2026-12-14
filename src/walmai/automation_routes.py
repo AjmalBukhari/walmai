@@ -522,6 +522,42 @@ def set_llamacpp(body: LlamaCppBody) -> JSONResponse:
 class ProviderBody(BaseModel):
     provider: str = Field(default="", max_length=120)
     model: str = Field(default="", max_length=200)
+    base_url: str = Field(default="", max_length=500)
+    api_key: str = Field(default="", max_length=500)
+
+
+# Cloud-API provider selections map onto the OpenJarvis "cloud" engine, which
+# routes by model prefix and reads the key from the matching environment
+# variable. The user-facing choice ("openai") is what gets persisted; the
+# engine key ("cloud") is derived at startup (see serve_cmd).
+_CLOUD_ENV_KEYS = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+}
+
+# Default endpoints per known provider — the Test button uses these when the
+# user has not typed a URL. Real addresses of the real services/engines.
+_PROVIDER_DEFAULT_URLS = {
+    "ollama": "http://localhost:11434",
+    "llamacpp": "http://localhost:8080",
+    "lmstudio": "http://localhost:1234",
+    "vllm": "http://localhost:8000",
+    "sglang": "http://localhost:30000",
+    "mlx": "http://localhost:8080",
+    "exo": "http://localhost:52415",
+    "nexa": "http://localhost:18181",
+    "uzu": "http://localhost:8000",
+    "lemonade": "http://localhost:13305",
+    "apple_fm": "http://localhost:8079",
+    "afm": "http://localhost:8079",
+    "nim": "https://integrate.api.nvidia.com/v1",
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+    "gemini": "https://generativelanguage.googleapis.com",
+    "openrouter": "https://openrouter.ai/api/v1",
+}
 
 
 @router.get("/inference/provider")
@@ -547,6 +583,8 @@ def get_provider() -> JSONResponse:
         {
             "provider": cfg.inference.provider,
             "model": cfg.inference.model,
+            "base_url": cfg.inference.base_url,
+            "api_key_set": bool(cfg.inference.api_key),
             "engines": engines,
         }
     )
@@ -554,20 +592,168 @@ def get_provider() -> JSONResponse:
 
 @router.post("/inference/provider")
 def set_provider(body: ProviderBody) -> JSONResponse:
-    """Persist the user-chosen provider/model. An explicit provider is
-    authoritative: the server will NOT silently substitute another engine.
-    Restart required (engines are constructed at startup)."""
+    """Persist the user-chosen provider/model/endpoint/credential.
+
+    An explicit provider is authoritative: the server will NOT silently
+    substitute another engine. Cloud selections (openai/anthropic/gemini/
+    openrouter) persist as ``cloud`` + the matching env key so the OpenJarvis
+    cloud engine routes by model prefix. Restart required (engines are
+    constructed at startup) — the UI says so honestly.
+    """
+    import os
+
     from walmai import config as wconfig
 
     cfg = wconfig.load_config()
-    cfg.inference.provider = body.provider.strip()
+    provider = body.provider.strip().lower()
+    cfg.inference.provider = provider
     cfg.inference.model = body.model.strip()
+    cfg.inference.base_url = body.base_url.strip().rstrip("/")
+    if body.api_key.strip():
+        cfg.inference.api_key = body.api_key.strip()
+    elif not provider:
+        # Clearing the provider choice also clears the stored credential.
+        cfg.inference.api_key = ""
     wconfig.save_config(cfg)
+
+    # Mirror the credential into the process environment now, so anything that
+    # reads env at runtime sees it; the engine itself picks it up at restart.
+    env_name = _CLOUD_ENV_KEYS.get(provider)
+    if env_name:
+        if cfg.inference.api_key:
+            os.environ[env_name] = cfg.inference.api_key
+        else:
+            os.environ.pop(env_name, None)
+    if provider == "llamacpp" and cfg.inference.api_key:
+        os.environ["LLAMACPP_API_KEY"] = cfg.inference.api_key
+
     return JSONResponse(
         {
             "ok": True,
             "provider": cfg.inference.provider,
             "model": cfg.inference.model,
+            "base_url": cfg.inference.base_url,
+            "api_key_set": bool(cfg.inference.api_key),
             "restart_required": True,
         }
     )
+
+
+class ProviderTestBody(BaseModel):
+    provider: str = Field(default="", max_length=120)
+    base_url: str = Field(default="", max_length=500)
+    api_key: str = Field(default="", max_length=500)
+
+
+@router.post("/inference/test")
+def test_provider(body: ProviderTestBody) -> JSONResponse:
+    """Actually connect to the chosen provider and list its models.
+
+    A real network check (server-side, no CORS): Ollama ``/api/tags``,
+    Anthropic ``/v1/models``, Gemini ``/v1beta/models``, and the
+    OpenAI-compatible ``/models`` for everything else. Returns the honest
+    result — success with model count, or the failure verbatim.
+    """
+    import time
+
+    provider = body.provider.strip().lower()
+    if not provider:
+        return _err("Pick a provider first.")
+    base = body.base_url.strip().rstrip("/")
+    if not base:
+        base = _PROVIDER_DEFAULT_URLS.get(provider, "")
+    if not base:
+        return _err(f"No endpoint URL is known for provider '{provider}' — enter a server URL.")
+    if not re.match(r"^https?://", base):
+        base = "http://" + base
+    key = body.api_key.strip()
+
+    if provider == "anthropic" and not key:
+        return _err("Anthropic requires an API key (sk-ant-...).")
+    if provider == "gemini" and not key:
+        return _err("Google Gemini requires an API key (AI...).")
+    if provider == "openai" and not key:
+        return _err("OpenAI requires an API key (sk-...).")
+
+    import httpx
+
+    t0 = time.time()
+    try:
+        if provider == "ollama":
+            r = httpx.get(f"{base}/api/tags", timeout=15)
+            r.raise_for_status()
+            models = [str(m.get("name", "")) for m in r.json().get("models", [])]
+        elif provider == "anthropic":
+            r = httpx.get(
+                f"{base}/v1/models",
+                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                timeout=15,
+            )
+            r.raise_for_status()
+            models = [str(m.get("id", "")) for m in r.json().get("data", [])]
+        elif provider == "gemini":
+            r = httpx.get(f"{base}/v1beta/models", params={"key": key}, timeout=15)
+            r.raise_for_status()
+            models = [
+                str(m.get("name", "")).split("/", 1)[-1]
+                for m in r.json().get("models", [])
+            ]
+        else:
+            # OpenAI-compatible: openai, openrouter, llamacpp, lmstudio, vllm,
+            # sglang, mlx, exo, nexa, uzu, lemonade, nim, litellm, afm, ...
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
+            r = httpx.get(f"{base}/models", headers=headers, timeout=15)
+            if r.status_code == 404 and not base.rstrip("/").endswith("/v1"):
+                # Some servers only mount the OpenAI API under /v1 — retry there.
+                r = httpx.get(f"{base}/v1/models", headers=headers, timeout=15)
+            r.raise_for_status()
+            data = r.json().get("data", r.json().get("models", []))
+            models = [str(m.get("id", m.get("name", "")) if isinstance(m, dict) else m) for m in data]
+        latency_ms = int((time.time() - t0) * 1000)
+        return JSONResponse(
+            {"ok": True, "provider": provider, "url": base, "model_count": len(models), "models": models[:100], "latency_ms": latency_ms}
+        )
+    except httpx.HTTPStatusError as exc:
+        latency_ms = int((time.time() - t0) * 1000)
+        return JSONResponse(
+            {
+                "ok": False,
+                "provider": provider,
+                "url": base,
+                "error": f"HTTP {exc.response.status_code} from {exc.request.url}",
+                "latency_ms": latency_ms,
+            }
+        )
+    except Exception as exc:
+        latency_ms = int((time.time() - t0) * 1000)
+        return JSONResponse(
+            {"ok": False, "provider": provider, "url": base, "error": str(exc), "latency_ms": latency_ms}
+        )
+
+
+class OrbColorBody(BaseModel):
+    color: str = Field(default="", max_length=32)
+
+
+@router.get("/orb-color")
+def get_orb_color() -> JSONResponse:
+    from walmai import config as wconfig
+
+    return JSONResponse({"color": wconfig.load_config().desktop.orb_color})
+
+
+@router.post("/orb-color")
+def set_orb_color(body: OrbColorBody) -> JSONResponse:
+    """Persist the overlay orb's theme colour (hex) — the desktop watcher
+    picks the change up within a second and re-renders the orb."""
+    color = body.color.strip()
+    if not re.match(r"^#?[0-9a-fA-F]{6}$", color):
+        return _err("Colour must be a hex value like #e10600.")
+    if not color.startswith("#"):
+        color = "#" + color
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    cfg.desktop.orb_color = color.lower()
+    wconfig.save_config(cfg)
+    return JSONResponse({"ok": True, "color": cfg.desktop.orb_color})

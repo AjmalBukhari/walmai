@@ -126,6 +126,20 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
         except Exception:
             pass  # config shape unexpected; the OJ config file mirror still applies
 
+    # Cloud-provider credential mapping (Settings → Models & Keys): the user
+    # picks "openai"/"anthropic"/"gemini"/"openrouter"; the OpenJarvis cloud
+    # engine routes by model prefix and reads the key from the matching env
+    # var. Persisted keys are exported here so a restart picks them up.
+    from walmai.automation_routes import _CLOUD_ENV_KEYS
+
+    _cloud_env = _CLOUD_ENV_KEYS.get((wcfg_inference.provider or "").strip().lower())
+    if _cloud_env and wcfg_inference.api_key:
+        os.environ.setdefault(_cloud_env, wcfg_inference.api_key)
+        if _cloud_env == "OPENAI_API_KEY" and wcfg_inference.base_url:
+            os.environ.setdefault("OPENAI_BASE_URL", wcfg_inference.base_url)
+        if _cloud_env == "ANTHROPIC_API_KEY" and wcfg_inference.base_url:
+            os.environ.setdefault("ANTHROPIC_BASE_URL", wcfg_inference.base_url)
+
     from openjarvis.engine import get_engine
     from openjarvis.intelligence import register_builtin_models
 
@@ -139,7 +153,27 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
             oj_config.intelligence.default_model = preferred_model
         except Exception:
             pass  # frozen config; the engine-level model choice below still applies
-    resolved = get_engine(oj_config, engine_key=preferred_provider or None)
+    # Cloud selections (openai/anthropic/gemini/openrouter) are served by the
+    # OpenJarvis "cloud" engine — map the friendly name to the engine key.
+    engine_key = preferred_provider
+    if engine_key in _CLOUD_ENV_KEYS:
+        engine_key = "cloud"
+    # A user-entered base URL for the picked engine must reach the engine
+    # constructor: OpenJarvis resolves per-engine hosts from config.engine.*
+    # (see _discovery._HOST_MAP), so mirror it there too. Local engines
+    # append "/v1" themselves, so a trailing /v1 is stripped first (the
+    # engine would otherwise build /v1/v1 paths).
+    if engine_key and wcfg_inference.base_url:
+        try:
+            from openjarvis.engine._discovery import _HOST_MAP
+            from openjarvis.engine.openai_compat_engines import normalize_openai_base_url
+
+            host_attr = _HOST_MAP.get(engine_key)
+            if host_attr:
+                setattr(oj_config.engine, host_attr, normalize_openai_base_url(wcfg_inference.base_url))
+        except Exception:
+            pass  # config shape unexpected; WalmAI config still records the choice
+    resolved = get_engine(oj_config, engine_key=engine_key or None)
     if resolved is None:
         if preferred_provider:
             console.print(
@@ -171,6 +205,52 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     if not model_name and available:
         model_name = available[0]
     model_name = model_name or engine_name
+
+    # ---- Telemetry wiring (same shape as OpenJarvis system/builder.py) ----
+    # An InstrumentedEngine on a shared EventBus feeds a TelemetryStore ->
+    # ~/.openjarvis/telemetry.db. This is what powers the System panel's
+    # Session stats and /v1/savings (Cost Comparison): without a bus the
+    # chat handler skips instrumentation entirely and those counters stay 0.
+    # Real GPU power/energy monitors are attached when NVML is available —
+    # measured hardware counters only, never modelled estimates.
+    bus = None
+    if getattr(getattr(oj_config, "telemetry", None), "enabled", True):
+        try:
+            from openjarvis.core.events import EventBus
+            from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
+            from openjarvis.telemetry.store import TelemetryStore
+
+            bus = EventBus()
+            _gpu_monitor = None
+            _energy_monitor = None
+            try:
+                from openjarvis.telemetry.energy_monitor import create_energy_monitor
+
+                _energy_monitor = create_energy_monitor(
+                    poll_interval_ms=oj_config.telemetry.gpu_poll_interval_ms,
+                    prefer_vendor=oj_config.telemetry.energy_vendor or None,
+                    allow_estimates=oj_config.telemetry.allow_energy_estimates,
+                )
+            except Exception:
+                _energy_monitor = None
+            if _energy_monitor is None:
+                try:
+                    from openjarvis.telemetry.gpu_monitor import GpuMonitor
+
+                    if GpuMonitor.available():
+                        _gpu_monitor = GpuMonitor(
+                            poll_interval_ms=oj_config.telemetry.gpu_poll_interval_ms,
+                        )
+                except Exception:
+                    _gpu_monitor = None
+            engine = InstrumentedEngine(
+                engine, bus, gpu_monitor=_gpu_monitor, energy_monitor=_energy_monitor
+            )
+            _telem_store = TelemetryStore(oj_config.telemetry.db_path)
+            _telem_store.subscribe_to_bus(bus)
+        except Exception as exc:
+            console.print(f"[dim]telemetry wiring skipped: {exc}[/dim]")
+            bus = None
 
     # Automation core: bridge the live engine into workflows/teams/schedules,
     # then start the real OpenJarvis TaskScheduler (once/interval/cron).
@@ -212,6 +292,7 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
         model_name,
         config=oj_config,
         engine_name=engine_name,
+        bus=bus,
         cors_origins=_cors_origins,
     )
     from walmai.server_routes import router

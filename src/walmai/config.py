@@ -92,6 +92,8 @@ class InferenceConfig:
     llamacpp_api_key: str = ""  # Bearer key for the llama.cpp endpoint
     provider: str = ""  # engine/provider key the user picked ("" = auto-discover)
     model: str = ""  # model the user picked ("" = engine default)
+    base_url: str = ""  # provider base URL for the picked provider ("" = SDK default)
+    api_key: str = ""  # provider API key for the picked provider ("" = env/default)
 
 
 @dataclass
@@ -270,6 +272,8 @@ def load_config() -> WalmAIConfig:
                 llamacpp_api_key=str(inference_tbl.get("llamacpp_api_key", "")),
                 provider=str(inference_tbl.get("provider", "")),
                 model=str(inference_tbl.get("model", "")),
+                base_url=str(inference_tbl.get("base_url", "")),
+                api_key=str(inference_tbl.get("api_key", "")),
             )
 
         skills = SkillsConfig()
@@ -356,6 +360,8 @@ def save_config(cfg: WalmAIConfig) -> None:
         inf_tbl["llamacpp_api_key"] = cfg.inference.llamacpp_api_key
         inf_tbl["provider"] = cfg.inference.provider
         inf_tbl["model"] = cfg.inference.model
+        inf_tbl["base_url"] = cfg.inference.base_url
+        inf_tbl["api_key"] = cfg.inference.api_key
 
         if "skills" not in doc:
             doc.add("skills", tomlkit.table())
