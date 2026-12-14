@@ -3,6 +3,39 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.10.0] — 2026-12-14
+
+### Changed
+- **Home is the command centre**: the voice assistant merged into home — the
+  mic button starts/stops the server-driven conversation loop, and voice turns
+  plus typed chat share one left-side Transcript panel (show/hide) with a
+  chat-box input. The System panel sits at the bottom of the left column
+  (show/hide). A top strip shows the AI name centred (stylised W.A.L.M.A.I
+  until the user renames it) with a live date/time on the right.
+- **Vision merged into home**: a mini camera screen tops the left column;
+  clicking it expands the live detection stream into a large centred overlay
+  (Esc / backdrop click closes) that glows while the AI speaks.
+- **Navigation simplified**: Voice Assistant and Teams items removed from the
+  desktop rail and mobile nav; `/voice` and `/ultron` redirect to home, `/teams`
+  redirects to Agents — agents remain the single home for multi-role work.
+- **Skills page is display-only**: every skill shows as BUILT-IN · ACTIVE with
+  one note — the assistant selects the right skill per request automatically.
+  The installed / library / library-folders tabs are gone from the UI.
+- **No window drag anywhere**: click-and-hold no longer moves the frameless
+  window from the header or any content area; minimise / maximise / close keep
+  working through the custom chrome.
+- **Mobile orb overlay** now shows the AI's name under the orb (same as the
+  desktop widget) and opens home on tap.
+
+### Fixed
+- **Orb label follows renames live**: the desktop overlay polls the backed-up
+  name (1 Hz) so renaming the AI from any process updates the orb instantly.
+- **openwakeword properly installed** (wakeword extra restored after a sync):
+  `available_models()` now lists the six built-in wake words for real.
+- **pynput is now a base dependency**: the global activate hotkey
+  (desktop shortcut keys) is live out of the box instead of degrading to
+  "unavailable"; the three listener tests run for real again.
+
 ## [0.9.0] — 2026-12-14
 
 ### Added

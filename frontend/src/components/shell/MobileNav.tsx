@@ -5,12 +5,11 @@
  */
 
 import { useNavigate, useLocation } from 'react-router';
-import { Home, MessageSquare, AudioLines, ScanEye, Globe, ScrollText, Settings } from 'lucide-react';
+import { Home, MessageSquare, ScanEye, Globe, ScrollText, Settings } from 'lucide-react';
 
 const ITEMS = [
   { path: '/', label: 'Home', icon: Home },
   { path: '/chat', label: 'Chat', icon: MessageSquare },
-  { path: '/voice', label: 'Voice', icon: AudioLines },
   { path: '/vision', label: 'Vision', icon: ScanEye },
   { path: '/browser', label: 'Browser', icon: Globe },
   { path: '/activity', label: 'Activity', icon: ScrollText },

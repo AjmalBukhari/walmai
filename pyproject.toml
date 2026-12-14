@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "walmai"
-version = "0.9.0"
+version = "0.10.0"
 description = "WalmAI — a personal voice AI assistant: OpenJarvis brain + OpenUltron voice, with your own AI name"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -46,6 +46,8 @@ dependencies = [
     # Vision: real-time camera object detection (NanoDet ONNX, CPU)
     "opencv-python-headless>=4.9",
     "onnxruntime>=1.17",
+    # Desktop: global activate hotkey (desktop shortcut keys)
+    "pynput>=1.7",
     # Desktop shell
     "pystray>=0.19",
     "pillow>=10.0",

@@ -248,6 +248,23 @@ def main(argv: list[str] | None = None) -> None:
 
     orb_state.watch(orb)
 
+    # Name bridge: keep the orb's label in sync when the AI is renamed from
+    # any process (Settings UI, ``walmai name``, setup flow) — file-backed,
+    # so a 1 Hz poll picks the change up wherever it happened.
+    def _watch_name() -> None:
+        last = [name]
+        while not stop_event.is_set():
+            try:
+                cur = branding.get_name()
+                if cur and cur != last[0]:
+                    last[0] = cur
+                    orb.set_label(cur)
+            except Exception:
+                pass
+            time.sleep(1.0)
+
+    threading.Thread(target=_watch_name, daemon=True, name="orb-name-watch").start()
+
     # ---- 4. Tray ---------------------------------------------------------
     tray_ref: list = []
 

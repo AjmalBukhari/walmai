@@ -10,7 +10,6 @@ import {
   Home,
   PlusSquare,
   MessagesSquare,
-  AudioLines,
   Cpu,
   Bot,
   ScanEye,
@@ -22,7 +21,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Workflow,
-  Users,
   Sparkles,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
@@ -41,7 +39,6 @@ const NAV_GROUPS: NavItem[][] = [
     { path: '/conversations', label: 'Conversations', icon: MessagesSquare },
   ],
   [
-    { path: '/voice', label: 'Voice Assistant', icon: AudioLines },
     { path: '/vision', label: 'Vision', icon: ScanEye },
     { path: '/browser', label: 'Browser', icon: Globe },
     { path: '/models', label: 'AI Models', icon: Cpu },
@@ -49,7 +46,6 @@ const NAV_GROUPS: NavItem[][] = [
   ],
   [
     { path: '/workflows', label: 'Workflows', icon: Workflow },
-    { path: '/teams', label: 'Teams', icon: Users },
     { path: '/skills', label: 'Skills', icon: Sparkles },
   ],
   [

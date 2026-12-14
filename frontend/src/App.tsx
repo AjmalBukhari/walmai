@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Routes, Route, useNavigate } from 'react-router';
+import { Routes, Route, Navigate, useNavigate } from 'react-router';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
 import { ChatPage } from './pages/ChatPage';
@@ -11,11 +11,9 @@ import { AgentsPage } from './pages/AgentsPage';
 import { VisionPage } from './pages/VisionPage';
 import { BrowserPage } from './pages/BrowserPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
-import { TeamsPage } from './pages/TeamsPage';
 import { SkillsPage } from './pages/SkillsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
-import { UltronPage } from './pages/UltronPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
@@ -267,13 +265,13 @@ export default function App() {
           <Route path="vision" element={<VisionPage />} />
           <Route path="browser" element={<BrowserPage />} />
           <Route path="workflows" element={<WorkflowsPage />} />
-          <Route path="teams" element={<TeamsPage />} />
+          <Route path="teams" element={<Navigate to="/agents" replace />} />
           <Route path="skills" element={<SkillsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
-        {/* Full-screen, outside the sidebar layout. */}
-        <Route path="voice" element={<UltronPage />} />
-        <Route path="ultron" element={<UltronPage />} />
+        {/* Merged into home (v0.10.0): the voice assistant lives on "/" now. */}
+        <Route path="voice" element={<Navigate to="/" replace />} />
+        <Route path="ultron" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster position="bottom-right" />
       {commandPaletteOpen && <CommandPalette />}

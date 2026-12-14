@@ -13,7 +13,6 @@ import { useIdentity } from '../../lib/identity';
 import { useOrbState, type OrbState } from '../../lib/orbState';
 import { ApprovalBell } from '../ApprovalBell';
 import { WindowControls } from './WindowControls';
-import { chromeMouseDown } from '../../lib/windowControls';
 
 const ORB_LABEL: Record<OrbState, string> = {
   idle: 'Idle',
@@ -50,14 +49,6 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
   const nextTheme = settings.theme === 'dark' ? 'light' : settings.theme === 'light' ? 'system' : 'dark';
   const ThemeIcon = settings.theme === 'light' ? Sun : settings.theme === 'dark' ? Moon : Monitor;
 
-  // Inside the frameless desktop shell the header doubles as the title bar:
-  // empty space drags the window; the outer 8px resize from any edge.
-  const handleHeaderMouseDown = (e: React.MouseEvent) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('button, input, select, a, kbd, textarea')) return;
-    chromeMouseDown(e);
-  };
-
   const isDefaultName = identity.name === 'WalmAI';
 
   return (
@@ -69,7 +60,6 @@ export function TopBar({ apiReachable }: { apiReachable: boolean | null }) {
         WebkitBackdropFilter: 'blur(20px)',
         borderBottom: '1px solid var(--color-border)',
       }}
-      onMouseDown={handleHeaderMouseDown}
     >
       {/* Rail toggle (desktop) */}
       <button
