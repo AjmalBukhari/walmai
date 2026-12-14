@@ -66,26 +66,46 @@ class _WindowApi:
 
     def win_minimize(self) -> None:
         try:
-            self._win.minimize()
+            import ctypes
+
+            hwnd = self._hwnd(self._win)
+            if hwnd:
+                # WM_SYSCOMMAND + SC_MINIMIZE — the real caption-button path,
+                # works regardless of pywebview's window-state bookkeeping.
+                ctypes.windll.user32.PostMessageW(hwnd, 0x0112, 0xF020, 0)
+            else:
+                self._win.minimize()
         except Exception:
             pass
 
     def win_maximize(self) -> None:
-        win = self._win
-        if win is None:
-            return
+        """Toggle maximise/restore natively (ShowWindow SW_MAXIMIZE/SW_RESTORE).
+
+        pywebview's own maximize() can leave a frameless WinForms window stuck
+        (its WindowState bookkeeping drifts from the real window), so the
+        toggle is driven by the OS: IsZoomed decides which direction to go.
+        """
         try:
-            native = getattr(win, "native", None)
-            # WinForms FormWindowState: 0=Normal, 1=Minimized, 2=Maximized
-            if native is not None and int(native.WindowState) == 2:
-                win.restore()
+            import ctypes
+
+            hwnd = self._hwnd(self._win)
+            if hwnd:
+                user32 = ctypes.windll.user32
+                user32.ShowWindow(hwnd, 9 if user32.IsZoomed(hwnd) else 3)
             else:
-                win.maximize()
+                self._win.maximize()
         except Exception:
-            try:
-                win.maximize()
-            except Exception:
-                pass
+            pass
+
+    def win_is_maximized(self) -> bool:
+        """True when the native window is zoomed (maximised)."""
+        try:
+            import ctypes
+
+            hwnd = self._hwnd(self._win)
+            return bool(hwnd and ctypes.windll.user32.IsZoomed(hwnd))
+        except Exception:
+            return False
 
     def win_close(self) -> None:
         try:
@@ -97,8 +117,24 @@ class _WindowApi:
 
     @staticmethod
     def _hwnd(win) -> int:
-        native = getattr(win, "native", None)
-        return int(native.Handle) if native is not None else 0
+        """HWND of the native window as a plain int.
+
+        pywebview's WinForms ``native.Handle`` is a pythonnet ``IntPtr`` —
+        ``int()`` on it raises TypeError, so convert via ToInt64() first.
+        (This silently killed drag/minimize/maximize before: every caller
+        wraps in ``except Exception: pass``.)
+        """
+        try:
+            native = getattr(win, "native", None)
+            handle = getattr(native, "Handle", None)
+            if handle is None:
+                return 0
+            to_int64 = getattr(handle, "ToInt64", None)
+            if callable(to_int64):
+                return int(to_int64())
+            return int(handle)
+        except Exception:
+            return 0
 
     def win_drag(self) -> None:
         """Begin a native title-bar drag (moves + snap layouts work)."""
@@ -227,6 +263,7 @@ def main(argv: list[str] | None = None) -> None:
     def toggle_autostart() -> None:
         services.set_autostart(not services.autostart_on())
 
+    from walmai import conversation as conversation_mod
     from walmai import hotkeys as hotkeys_mod
     from walmai import wake_word as wake_word_mod
 
@@ -236,6 +273,13 @@ def main(argv: list[str] | None = None) -> None:
             wake_word_mod.stop()
         else:
             wake_word_mod.start()
+
+    def toggle_conversation() -> None:
+        """Tray toggle: start/stop the server-driven conversation loop."""
+        if conversation_mod.status().get("running"):
+            conversation_mod.stop()
+        else:
+            conversation_mod.start()
 
     def quit_app() -> None:
         stop_event.set()
@@ -269,6 +313,11 @@ def main(argv: list[str] | None = None) -> None:
                 checked=lambda item: wake_word_mod.status().get("running", False),
             ),
             pystray.MenuItem(
+                "Conversation mode",
+                toggle_conversation,
+                checked=lambda item: conversation_mod.status().get("running", False),
+            ),
+            pystray.MenuItem(
                 "Start with Windows",
                 toggle_autostart,
                 checked=lambda item: services.autostart_on(),
@@ -282,14 +331,20 @@ def main(argv: list[str] | None = None) -> None:
     except Exception:
         pass  # headless: no tray, fine
 
-    # ---- 4b. Global hotkey: Ctrl+Alt+W brings WalmAI to the front ----------
+    # ---- 4b. Global hotkey: configured combo brings WalmAI to the front -----
     def _hotkey_activate() -> None:
         try:
             _show_window(win_ref[0])
         except Exception:
             pass
 
-    hotkeys_mod.start(on_activate=_hotkey_activate)
+    try:
+        from walmai.config import load_config as _load_cfg
+
+        combo = _load_cfg().desktop.hotkey or hotkeys_mod.DEFAULT_HOTKEY
+    except Exception:
+        combo = hotkeys_mod.DEFAULT_HOTKEY
+    hotkeys_mod.start(on_activate=_hotkey_activate, hotkey=combo)
 
     # ---- 5. Native window (pywebview) --------------------------------------
     win_ref: list = []

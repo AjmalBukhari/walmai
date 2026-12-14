@@ -17,6 +17,7 @@ Click = open the app. Drag = move. Right-click = menu. Esc = hide.
 
 from __future__ import annotations
 
+import queue
 import threading
 
 import numpy as np
@@ -163,13 +164,17 @@ class OrbWidget:
     Click = open the app, drag = move, right-click = menu, Esc = hide.
     ``set_state`` is thread-safe; frames are pre-rendered in a background
     thread because rendering all looks takes a few seconds.
+
+    Threading: tkinter's Tcl interpreter belongs to ONE apartment (thread).
+    Every Tk object is therefore created — and every cross-thread call is
+    marshalled — on the thread that runs ``run()`` (the orb thread).
+    Calling ``tk.Tk()`` on the main thread and ``mainloop()`` on the orb
+    thread raises "Calling Tcl from different apartment" and kills the orb.
     """
 
     KEY = "#010203"  # this colour is see-through on Windows
 
     def __init__(self, label: str, on_open=None, on_hide=None, size: int = 96):
-        import tkinter as tk
-
         self.label = label
         self.on_open = on_open
         self.on_hide = on_hide
@@ -179,60 +184,59 @@ class OrbWidget:
             self.SIZE = round(size * ctypes.windll.user32.GetDpiForSystem() / 96)
         except Exception:
             self.SIZE = size
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.win = tk.Toplevel(self.root)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True, "-transparentcolor", self.KEY)
-        self.win.configure(bg=self.KEY)
-        self.LABEL_H = round(self.SIZE * 0.3)
-        self.canvas = tk.Canvas(
-            self.win, width=self.SIZE, height=self.SIZE + self.LABEL_H,
-            bg=self.KEY, highlightthickness=0, bd=0,
-        )
-        self.canvas.pack()
-        self._img = self.canvas.create_image(0, 0, anchor="nw")
-        # The name under the orb — shadow first for legibility on any wallpaper.
-        font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
-        ty = self.SIZE + self.LABEL_H // 2
-        self._shadow = self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text=self.label, fill="#1a0202", font=font
-        )
-        self._text = self.canvas.create_text(
-            self.SIZE // 2, ty, text=self.label,
-            fill="#%02x%02x%02x" % COLORS["idle"], font=font,
-        )
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x, y = self._load_pos() or (sw - self.SIZE - 24, sh - self.SIZE - 90)
-        try:
-            import ctypes
-
-            m = ctypes.windll.user32.GetSystemMetrics
-            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
-            x = min(max(vx, x), vx + vw - self.SIZE)
-            y = min(max(vy, y), vy + vh - self.SIZE)
-        except Exception:
-            pass
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
-
         self.state = "idle"
         self.pil: dict[str, list] = {}
         self._press = None
         self._frame_idx = 0
+        # Tk objects — created on the orb thread inside run(), never here.
+        self.root = None
+        self.win = None
+        self.canvas = None
+        self._img = None
+        self._text = None
+        self._shadow = None
+        self._photo = None
+        self._built = threading.Event()
+        self._calls: queue.Queue = queue.Queue()
         threading.Thread(target=self._render_all, daemon=True, name="orb-render").start()
 
-        menu = tk.Menu(self.win, tearoff=0)
-        menu.add_command(label=f"Open {self.label}", command=self._open)
-        menu.add_command(label="Hide orb", command=self._hide)
-        for ev, fn in (
-            ("<ButtonPress-1>", self._down),
-            ("<B1-Motion>", self._drag),
-            ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
-        ):
-            self.canvas.bind(ev, fn)
-        self.root.bind("<Escape>", lambda e: self._hide())
-        self.canvas.after(60, self._tick)
+    # -- thread marshalling ----------------------------------------------------
+    def _post(self, fn) -> None:
+        """Queue a callable to run on the Tk-owning thread."""
+        self._calls.put(fn)
+
+    def _pump(self) -> None:
+        """Drain queued calls; scheduled repeatedly on the Tk thread."""
+        try:
+            while True:
+                fn = self._calls.get_nowait()
+                try:
+                    fn()
+                except Exception:
+                    pass
+        except queue.Empty:
+            pass
+        if self.root is not None:
+            self.root.after(80, self._pump)
+
+    def _apply_label(self, label: str) -> None:
+        try:
+            self.canvas.itemconfig(self._text, text=label)
+            self.canvas.itemconfig(self._shadow, text=label)
+        except Exception:
+            pass
+
+    def _deiconify(self) -> None:
+        try:
+            self.win.deiconify()
+        except Exception:
+            pass
+
+    def _quit_mainloop(self) -> None:
+        try:
+            self.root.quit()
+        except Exception:
+            pass
 
     # -- rendering ------------------------------------------------------------
     def _render_all(self) -> None:
@@ -333,22 +337,74 @@ class OrbWidget:
     def set_label(self, label: str) -> None:
         """Thread-safe rename of the label under the orb."""
         self.label = label
-        try:
-            self.canvas.itemconfig(self._text, text=label)
-            self.canvas.itemconfig(self._shadow, text=label)
-        except Exception:
-            pass
+        self._post(lambda: self._apply_label(label))
 
     def show(self) -> None:
-        self.win.deiconify()
+        self._post(self._deiconify)
 
     def run(self) -> None:
-        """Block this thread with the tkinter mainloop."""
+        """Own this thread: build the whole Tk tree here, then run mainloop.
+
+        tkinter's Tcl interpreter is apartment-bound — creating it on one
+        thread and pumping it on another raises RuntimeError, so every widget
+        is born on *this* thread.
+        """
+        import tkinter as tk
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.win = tk.Toplevel(self.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        self.win.configure(bg=self.KEY)
+        self.LABEL_H = round(self.SIZE * 0.3)
+        self.canvas = tk.Canvas(
+            self.win, width=self.SIZE, height=self.SIZE + self.LABEL_H,
+            bg=self.KEY, highlightthickness=0, bd=0,
+        )
+        self.canvas.pack()
+        self._img = self.canvas.create_image(0, 0, anchor="nw")
+        # The name under the orb — shadow first for legibility on any wallpaper.
+        font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
+        ty = self.SIZE + self.LABEL_H // 2
+        self._shadow = self.canvas.create_text(
+            self.SIZE // 2 + 1, ty + 1, text=self.label, fill="#1a0202", font=font
+        )
+        self._text = self.canvas.create_text(
+            self.SIZE // 2, ty, text=self.label,
+            fill="#%02x%02x%02x" % COLORS["idle"], font=font,
+        )
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        x, y = self._load_pos() or (sw - self.SIZE - 24, sh - self.SIZE - 90)
+        try:
+            import ctypes
+
+            m = ctypes.windll.user32.GetSystemMetrics
+            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
+            x = min(max(vx, x), vx + vw - self.SIZE)
+            y = min(max(vy, y), vy + vh - self.SIZE)
+        except Exception:
+            pass
+        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+
+        menu = tk.Menu(self.win, tearoff=0)
+        menu.add_command(label=f"Open {self.label}", command=self._open)
+        menu.add_command(label="Hide orb", command=self._hide)
+        for ev, fn in (
+            ("<ButtonPress-1>", self._down),
+            ("<B1-Motion>", self._drag),
+            ("<ButtonRelease-1>", self._up),
+            ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
+        ):
+            self.canvas.bind(ev, fn)
+        self.root.bind("<Escape>", lambda e: self._hide())
+
+        self._built.set()
+        self.canvas.after(60, self._tick)
+        self.root.after(80, self._pump)
         self.root.mainloop()
 
     def stop(self) -> None:
-        try:
-            self.root.quit()
-        except Exception:
-            pass
+        """Thread-safe: queue the quit onto the Tk thread."""
+        self._post(self._quit_mainloop)
 

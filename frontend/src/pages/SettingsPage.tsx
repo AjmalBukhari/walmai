@@ -37,6 +37,21 @@ import {
   saveToolCredentials,
   deleteToolCredential,
   isTauri,
+  apiFetch,
+  fetchConversationStatus,
+  startConversation,
+  stopConversation,
+  fetchVoiceEngines,
+  setVoiceBackend,
+  fetchHotkey,
+  setHotkey,
+  fetchWakeStatus,
+  startWakeWord,
+  stopWakeWord,
+  type ConversationStatus,
+  type VoiceEngines,
+  type HotkeyStatus,
+  type WakeStatus,
   type InferenceSource,
   type MemoryStats,
 } from '../lib/api';
@@ -659,6 +674,12 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
+  // WalmAI voice control (v0.9.0): engines, conversation mode, wake word, hotkey
+  const [engines, setEngines] = useState<VoiceEngines | null>(null);
+  const [conv, setConv] = useState<ConversationStatus | null>(null);
+  const [wake, setWake] = useState<WakeStatus | null>(null);
+  const [hotkey, setHotkeyState] = useState<HotkeyStatus | null>(null);
+  const [hotkeyDraft, setHotkeyDraft] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [category, setCategory] = useState<CategoryId>(initialCategory ?? 'identity');
 
@@ -757,6 +778,131 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
       ++memoryRequestId.current;
     };
   }, [refreshMemoryStatus, settings.apiUrl]);
+
+  // WalmAI voice control: poll conversation/wake status while the Speech tab
+  // is open; engines + hotkey load once per open.
+  useEffect(() => {
+    if (category !== 'speech') return;
+    let alive = true;
+    const loadEngines = () => {
+      fetchVoiceEngines().then((e) => { if (alive) setEngines(e); }).catch(() => undefined);
+      fetchHotkey().then((h) => {
+        if (alive) {
+          setHotkeyState(h);
+          setHotkeyDraft((d) => d ?? h.combo);
+        }
+      }).catch(() => undefined);
+    };
+    const loadLive = () => {
+      fetchConversationStatus().then((c) => { if (alive) setConv(c); }).catch(() => undefined);
+      fetchWakeStatus().then((w) => { if (alive) setWake(w); }).catch(() => undefined);
+    };
+    loadEngines();
+    loadLive();
+    const id = setInterval(loadLive, 2500);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [category]);
+
+  // ---- WalmAI voice control handlers ------------------------------------
+  const refreshEngines = useCallback(() => {
+    fetchVoiceEngines().then(setEngines).catch(() => undefined);
+  }, []);
+
+  const changeTtsBackend = useCallback(
+    async (v: string) => {
+      try {
+        await setVoiceBackend({ tts_backend: v });
+        toast.success(`TTS engine: ${v}`);
+        refreshEngines();
+      } catch (e: any) {
+        toast.error(e?.message ?? 'Failed to change TTS engine');
+      }
+    },
+    [refreshEngines],
+  );
+
+  const changeSttBackend = useCallback(
+    async (v: string) => {
+      try {
+        await setVoiceBackend({ stt_backend: v });
+        toast.success(`STT engine: ${v}`);
+        refreshEngines();
+      } catch (e: any) {
+        toast.error(e?.message ?? 'Failed to change STT engine');
+      }
+    },
+    [refreshEngines],
+  );
+
+  const saveVsUrl = useCallback(async () => {
+    const url = engines?.voicestudio?.url ?? '';
+    try {
+      await setVoiceBackend({ voicestudio_url: url });
+      toast.success('VoiceStudio URL saved');
+      refreshEngines();
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Failed to save URL');
+    }
+  }, [engines, refreshEngines]);
+
+  const testVoice = useCallback(async () => {
+    try {
+      const res = await apiFetch('/v1/walmai/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: `${aiName()} voice engine test. One two three.` }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const audio = new Audio(URL.createObjectURL(blob));
+      audio.play().catch(() => undefined);
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Voice test failed');
+    }
+  }, []);
+
+  const convStart = useCallback(async () => {
+    try {
+      const st = await startConversation(10);
+      setConv(st);
+      toast.success('Conversation mode started — speak freely');
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Conversation start failed');
+    }
+  }, []);
+
+  const convStop = useCallback(async () => {
+    try {
+      setConv(await stopConversation());
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Conversation stop failed');
+    }
+  }, []);
+
+  const wakeToggle = useCallback(async () => {
+    try {
+      if (wake?.listening) setWake(await stopWakeWord());
+      else setWake(await startWakeWord(wake?.active_model || 'alexa'));
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Wake-word failed');
+      fetchWakeStatus().then(setWake).catch(() => undefined);
+    }
+  }, [wake]);
+
+  const saveHotkeyCombo = useCallback(async () => {
+    const combo = (hotkeyDraft ?? '').trim();
+    if (!combo) return;
+    try {
+      const st = await setHotkey(combo);
+      setHotkeyState(st);
+      toast.success(`Hotkey saved: ${st.combo} (desktop applies on next start)`);
+    } catch (e: any) {
+      toast.error(e?.message ?? 'Invalid hotkey');
+    }
+  }, [hotkeyDraft]);
 
   useEffect(() => {
     checkHealth().then(setHealthy);
@@ -1276,6 +1422,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
 
           {/* Speech */}
           {category === 'speech' && (
+          <>
           <Section title="Speech">
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
@@ -1370,6 +1517,159 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               </div>
             )}
           </Section>
+
+          <Section title="Voice engines">
+            <SettingRow label="Text-to-speech engine" description="edge = online neural · voicestudio = local low-latency service · auto = local first, edge fallback">
+              <select
+                aria-label="TTS engine"
+                value={engines?.tts_backend ?? ''}
+                onChange={(e) => changeTtsBackend(e.target.value)}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                {(engines?.tts_options ?? ['edge', 'voicestudio', 'auto']).map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </SettingRow>
+            <SettingRow label="Speech-to-text engine" description="faster-whisper = built-in local · voicestudio = external service">
+              <select
+                aria-label="STT engine"
+                value={engines?.stt_backend ?? ''}
+                onChange={(e) => changeSttBackend(e.target.value)}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                {(engines?.stt_options ?? ['faster-whisper', 'voicestudio']).map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </SettingRow>
+            <SettingRow label="VoiceStudio service" description={engines?.voicestudio?.reachable ? `reachable · TTS: ${engines.voicestudio.tts_active ?? '?'} · ASR: ${engines.voicestudio.asr_active ?? '?'}` : engines?.voicestudio?.error ? `not reachable: ${engines.voicestudio.error}` : 'checking…'}>
+              <div className="flex items-center gap-2">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: engines?.voicestudio?.reachable ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}
+                />
+                <input
+                  aria-label="VoiceStudio URL"
+                  value={engines?.voicestudio?.url ?? ''}
+                  onChange={(e) => setEngines((cur) => cur ? { ...cur, voicestudio: { ...cur.voicestudio, url: e.target.value } } : cur)}
+                  className="text-xs px-2 py-1 rounded-lg outline-none w-44"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                />
+                <button onClick={saveVsUrl} className="text-xs px-2 py-1 rounded-lg cursor-pointer" style={{ border: '1px solid var(--color-border)', color: 'var(--color-text-secondary)' }}>
+                  Save
+                </button>
+                <button onClick={testVoice} className="text-xs px-2 py-1 rounded-lg cursor-pointer" style={{ background: 'var(--color-accent)', color: '#fff' }}>
+                  Test voice
+                </button>
+              </div>
+            </SettingRow>
+          </Section>
+
+          <Section title="Conversation mode">
+            <SettingRow
+              label="Server-driven voice loop"
+              description={
+                conv?.running
+                  ? `listening · ${conv.turns} turn${conv.turns === 1 ? '' : 's'} · say “goodbye” or “stop conversation” to end`
+                  : conv?.stopped_reason
+                    ? `stopped: ${conv.stopped_reason}${conv.error ? ` · last error: ${conv.error}` : ''}`
+                    : 'off — the server listens, answers and speaks, turn after turn'
+              }
+            >
+              <div className="flex items-center gap-2">
+                {conv?.running ? (
+                  <button onClick={convStop} className="text-xs px-3 py-1.5 rounded-lg cursor-pointer" style={{ background: 'var(--color-danger, #e0763a)', color: '#fff' }}>
+                    Stop
+                  </button>
+                ) : (
+                  <button onClick={convStart} className="text-xs px-3 py-1.5 rounded-lg cursor-pointer" style={{ background: 'var(--color-accent)', color: '#fff' }}>
+                    Start
+                  </button>
+                )}
+                <span className="w-2 h-2 rounded-full" style={{ background: conv?.running ? 'var(--color-success)' : 'var(--color-text-tertiary)' }} />
+              </div>
+            </SettingRow>
+            {conv && conv.recent.length > 0 && (
+              <div className="mt-3 flex flex-col gap-1">
+                {conv.recent.slice(-4).map((t, i) => (
+                  <div key={i} className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                    <span style={{ color: 'var(--color-text-secondary)' }}>you:</span> {t.user}
+                    {t.reply ? <span> · <span style={{ color: 'var(--color-accent)' }}>{aiName()}:</span> {t.reply.slice(0, 120)}</span> : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Section>
+
+          <Section title="Wake word & hotkey">
+            <SettingRow
+              label="Offline wake word (openwakeword)"
+              description={
+                wake
+                  ? wake.listening
+                    ? `listening for “${wake.active_model}” · ${wake.detections} detection${wake.detections === 1 ? '' : 's'}${wake.error ? ` · ${wake.error}` : ''}`
+                    : wake.error
+                      ? `not listening: ${wake.error}`
+                      : wake.available
+                        ? 'installed — start to listen offline'
+                        : 'openwakeword not installed'
+                  : 'checking…'
+              }
+            >
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Wake-word model"
+                  value={wake?.active_model?.replace(/_v0\.1\.onnx$/, '') || 'alexa'}
+                  onChange={(e) => setWake((cur) => cur ? { ...cur, active_model: e.target.value } : cur)}
+                  disabled={wake?.listening || !wake?.available}
+                  className="text-xs px-2 py-1 rounded-lg outline-none cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  {(wake?.models ?? ['alexa']).map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={wakeToggle}
+                  disabled={!wake?.available}
+                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+                  style={{ background: wake?.listening ? 'var(--color-danger, #e0763a)' : 'var(--color-accent)', color: '#fff' }}
+                >
+                  {wake?.listening ? 'Stop' : 'Start'}
+                </button>
+              </div>
+            </SettingRow>
+            <SettingRow
+              label="Global activate hotkey"
+              description={
+                hotkey
+                  ? `${hotkey.combo}${hotkey.running ? ' · listening in the API process' : ''} · default ${hotkey.default} · pynput syntax, e.g. <ctrl>+<alt>+f12`
+                  : 'checking…'
+              }
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Hotkey combo"
+                  value={hotkeyDraft ?? ''}
+                  onChange={(e) => setHotkeyDraft(e.target.value)}
+                  className="text-xs px-2 py-1 rounded-lg outline-none w-40 font-mono"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                />
+                <button
+                  onClick={saveHotkeyCombo}
+                  disabled={!hotkeyDraft?.trim() || hotkeyDraft.trim() === hotkey?.combo}
+                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--color-accent)', color: '#fff' }}
+                >
+                  Save
+                </button>
+              </div>
+            </SettingRow>
+          </Section>
+          </>
           )}
 
           {/* Data */}
@@ -1458,7 +1758,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
                 <span className="font-semibold" style={{ color: 'var(--color-text)' }}>{aiName()}</span> — WalmAI: your personal AI, on your devices, named by you.
               </p>
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                Built on the OpenJarvis brain and OpenUltron voice layer (Apache-2.0) — see ATTRIBUTION.md.
+                WalmAI is built on open-source components (Apache-2.0) — see ATTRIBUTION.md.
               </p>
               <div className="flex gap-3 mt-3 text-xs">
                 <a

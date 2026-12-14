@@ -18,6 +18,7 @@ rest of the app is unaffected.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -117,12 +118,64 @@ def parse_combo(combo: str) -> tuple[set[str], str]:
     return mods, main
 
 
+# A usable main key: a letter, a digit, or an F-key. Modifier-only combos and
+# empty mains are rejected honestly instead of installing a dead hook.
+_MAIN_RE = re.compile(r"^(?:[a-z0-9]|f(?:[1-9]|1[0-9]|2[0-4]))$")
+
+
+def validate_combo(combo: str) -> tuple[bool, str]:
+    """(ok, reason) — is *combo* a usable hotkey specification?"""
+    combo = (combo or "").strip()
+    if not combo:
+        return False, "empty hotkey"
+    if "+" not in combo and not combo.startswith("<"):
+        # bare token: allow single letter/digit/f-key only
+        if not _MAIN_RE.match(combo.lower()):
+            return False, f"unsupported hotkey '{combo}'"
+        return True, ""
+    _mods, main = parse_combo(combo)
+    if not main or not _MAIN_RE.match(main):
+        return False, f"hotkey '{combo}' needs a main key (letter, digit or F-key)"
+    return True, ""
+
+
+def set_combo(combo: str, on_activate: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Validate *combo*, persist nothing, and re-install the live hook.
+
+    If the hook is running it restarts with the new combo; if it is stopped
+    this only validates (the owner — desktop/CLI — persists + starts it).
+    Raises ValueError on an invalid combo.
+    """
+    ok, reason = validate_combo(combo)
+    if not ok:
+        raise ValueError(reason)
+    global _last_callback
+    with lock:
+        running = _state["running"]
+        cb = on_activate if on_activate is not None else _last_callback
+    if running:
+        stop()
+        start(on_activate=cb, hotkey=combo.strip())
+    else:
+        with lock:
+            _state["hotkey"] = combo.strip()
+    if on_activate is not None:
+        with lock:
+            _last_callback = on_activate
+    return status()
+
+
+_last_callback: Callable[[], None] | None = None
+
+
 def start(
     on_activate: Callable[[], None] | None = None,
     hotkey: str = DEFAULT_HOTKEY,
 ) -> dict[str, Any]:
     """Install the global hotkey hook. Returns the status dict."""
-    global _thread, _listener
+    global _thread, _listener, _last_callback
+    if on_activate is not None:
+        _last_callback = on_activate
     with lock:
         if _state["running"]:
             return dict(_state)

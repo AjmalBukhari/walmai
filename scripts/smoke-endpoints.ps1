@@ -60,7 +60,9 @@ $getEndpoints = @(
     '/v1/walmai/workflows', '/v1/walmai/workflows/runs', '/v1/walmai/teams',
     '/v1/walmai/teams/runs', '/v1/walmai/system/info', '/v1/walmai/system/audit',
     '/v1/walmai/inference/provider', '/v1/walmai/browser/status',
-    '/v1/walmai/vision/status', '/v1/speech/health', '/v1/speech/tts/health'
+    '/v1/walmai/vision/status', '/v1/walmai/conversation/status',
+    '/v1/walmai/voice/engines', '/v1/walmai/hotkey',
+    '/v1/speech/health', '/v1/speech/tts/health'
 )
 foreach ($p in $getEndpoints) {
     Invoke-Check "GET $p" {
@@ -127,6 +129,62 @@ Invoke-Check "POST /wake/start alexa -> stop (mic may be absent)" {
     } catch {
         # no microphone on this machine is a valid honest state
         "start refused honestly: $($_.Exception.Message.Substring(0, [Math]::Min(60, $_.Exception.Message.Length)))"
+    }
+}
+
+# ---------------------------------------------------------------- voice control v0.9.0
+Write-Host "`n-- voice control (conversation / engines / hotkey) --"
+Invoke-Check "GET /conversation/status shape" {
+    $r = Get-Json "$base/v1/walmai/conversation/status" -TimeoutSec 15
+    "running=$($r.running) turns=$($r.turns)"
+}
+Invoke-Check "conversation start -> stop round-trip (no-mic box: loop must stop honestly)" {
+    $r = Invoke-RestMethod "$base/v1/walmai/conversation/start" -Method Post -Body (@{ max_minutes = 0 } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
+    $startedRunning = $r.running
+    Start-Sleep -Seconds 8  # mic-error backoff window (5 consecutive failures -> self-stop)
+    $st = Invoke-RestMethod "$base/v1/walmai/conversation/status" -TimeoutSec 15
+    if ($st.running) { $st = Invoke-RestMethod "$base/v1/walmai/conversation/stop" -Method Post -TimeoutSec 15 }
+    "started_running=$startedRunning final_running=$($st.running) stopped_reason='$($st.stopped_reason)'"
+}
+Invoke-Check "GET /voice/engines shape" {
+    $r = Get-Json "$base/v1/walmai/voice/engines" -TimeoutSec 30
+    "tts=$($r.tts_backend) stt=$($r.stt_backend) vs_reachable=$($r.voicestudio.reachable)"
+}
+Invoke-Check "POST /voice/backend round-trip" {
+    $before = Get-Json "$base/v1/walmai/voice/engines" -TimeoutSec 30
+    $body = @{ tts_backend = $before.tts_backend; stt_backend = $before.stt_backend } | ConvertTo-Json
+    $after = Invoke-RestMethod "$base/v1/walmai/voice/backend" -Method Post -Body $body -ContentType 'application/json' -TimeoutSec 30
+    if ($after.tts_backend -ne $before.tts_backend) { throw "tts backend mismatch" }
+    "echo ok: tts=$($after.tts_backend) stt=$($after.stt_backend)"
+}
+Invoke-Check "POST /voice/backend invalid engine -> 400" {
+    try {
+        Invoke-RestMethod "$base/v1/walmai/voice/backend" -Method Post -Body '{"tts_backend":"bogus-engine-xyz"}' -ContentType 'application/json' -TimeoutSec 15 | Out-Null
+        throw 'expected 400 but got 200'
+    } catch {
+        $code = $_.Exception.Response.StatusCode.value__
+        if ($code -ne 400) { throw "expected 400, got $code" }
+        '400 as expected'
+    }
+}
+Invoke-Check "GET /hotkey shape" {
+    $r = Get-Json "$base/v1/walmai/hotkey" -TimeoutSec 15
+    "combo=$($r.combo) default=$($r.default)"
+}
+Invoke-Check "POST /hotkey valid round-trip (restore default)" {
+    $before = Get-Json "$base/v1/walmai/hotkey" -TimeoutSec 15
+    $r = Invoke-RestMethod "$base/v1/walmai/hotkey" -Method Post -Body (@{ combo = '<ctrl>+<alt>+w' } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 15
+    if ($r.combo -ne '<ctrl>+<alt>+w') { throw 'combo not applied' }
+    "combo applied: $($r.combo)"
+}
+Invoke-Check "POST /hotkey invalid -> 400" {
+    try {
+        Invoke-RestMethod "$base/v1/walmai/hotkey" -Method Post -Body (@{ combo = 'zzz bogus stuff' } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 15 | Out-Null
+        throw 'expected 400 but got 200'
+    } catch {
+        $code = $_.Exception.Response.StatusCode.value__
+        if ($code -ne 400) { throw "expected 400, got $code" }
+        '400 as expected'
     }
 }
 

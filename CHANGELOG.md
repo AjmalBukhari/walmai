@@ -3,6 +3,78 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.9.0] — 2026-12-14
+
+### Added
+- **Conversation mode — server-driven voice loop**: new `walmai/conversation.py`.
+  `POST /v1/walmai/conversation/start` spins a background turn loop: the server
+  listens (`voice.listen_once`), answers through the engine bridge and speaks —
+  turn after turn, no client needed. Saying "goodbye", "bye", "stop conversation",
+  "end chat", "bas karo" … ends it (anchored regex, optional AI-name prefix).
+  Honest error backoff: 5 consecutive microphone failures self-stops the loop and
+  reports the real PortAudio error. `GET /conversation/status` exposes running,
+  turns, error, stopped_reason and a 50-turn ring buffer; `POST
+  /conversation/stop` is idempotent. CLI: `walmai conversation start|stop|status`.
+- **Voice engine control — live switching**: `GET/POST /v1/walmai/voice/backend`
+  picks TTS (`edge` | `voicestudio` | `auto`) and STT (`faster-whisper` |
+  `voicestudio`) engines; changes take effect on the next call with no restart
+  (voice.py reads config per call). `GET /v1/walmai/voice/engines` reports both
+  backends, the VoiceStudio URL, and a live reachability probe (TTS/ASR active).
+  CLI: `walmai voice-backend [edge|voicestudio|auto] --stt <engine>`. Invalid
+  engine names are rejected with a real 400.
+- **Customizable activate hotkey**: the global hotkey combo is now configurable
+  (`GET/POST /v1/walmai/hotkey`, CLI `walmai hotkey [--combo "<ctrl>+<alt>+f12"]`,
+  persisted in `[desktop] hotkey`). Combo validation accepts pynput syntax,
+  rejects garbage with an honest 400. The desktop tray applies the new combo on
+  restart; the API process re-arms its listener live when running.
+- **Settings → Speech control center**: TTS/STT engine selects, VoiceStudio
+  reachability chip + URL save + "Test voice" round trip, conversation-mode
+  start/stop with live turn transcript, wake-word start/stop with model select,
+  and hotkey combo editor — all backed by the new routes, polling status every
+  2.5 s while the tab is open.
+- **Smoke suite extended**: `scripts/smoke-endpoints.ps1` adds conversation
+  status/start/stop round-trip, engines GET/POST echo, invalid-backend 400,
+  hotkey get/set/invalid checks (49 checks total, all passing live).
+
+### Fixed
+- **Window chrome — drag & caption buttons actually work now**: the Win32
+  bridge converted the HWND with `int(IntPtr)`, which raises TypeError on
+  pythonnet — every native window call (drag, edge-resize, minimize,
+  maximize) was silently swallowed by the `except Exception: pass` guards.
+  `_hwnd` now converts via `ToInt64()`, verified against the live OS:
+  maximize 484x321 → 1920x1080 → restore, minimize showState=2 (6/6 checks).
+  Maximize/restore is driven by `IsZoomed` (real window state, not pywebview
+  bookkeeping) and the caption icon re-syncs from the OS on focus/resize.
+- **Drag no longer hijacks content**: holding and dragging anywhere moved the
+  whole window (the home backdrop was wired as a drag surface). Window
+  movement now lives only in the top bar (the title-bar strip); content areas
+  select/scroll normally.
+- **Orb overlay thread crash**: `tk.Tk()` was created on the main thread but
+  `mainloop()` ran on the orb thread — "Calling Tcl from different apartment"
+  killed the orb on every start. The whole Tk tree is now built on the orb
+  thread and cross-thread calls (`set_label`/`show`/`stop`) are marshalled
+  through a queue pumped by the Tk thread.
+
+### Notes
+- **Branding display cleanup**: every user-visible "OpenJarvis"/"OpenUltron"
+  string is gone — Settings → About now reads "WalmAI is built on open-source
+  components", the doctor CLI row is "Feature-parity routes". Internal
+  identifiers (localStorage keys, HTTP header names, upstream URLs) stay: they
+  are functional, not display. The default identity remains WalmAI until the
+  user renames it.
+- New tests: `tests/test_conversation.py` (stop-phrase regex, error backoff,
+  ring buffer, idempotent stop — all with a fake mic/engine, no audio hardware),
+  `tests/test_voice_control_routes.py` (routes 400/200 shapes), extended
+  `tests/test_hotkeys.py` (validate_combo / set_combo), `tests/test_desktop_window.py`
+  (IntPtr HWND conversion + silent-degradation contract). Test totals: pytest 192
+  passed, vitest 128 passed (26 files), `tsc -b` + vite build green.
+- Fixed a latent bug found by the new tests: `hotkeys.set_combo` referenced
+  `_last_callback` without a `global` declaration (UnboundLocalError).
+- Conversation mode is turn-based by design: the mic listens between replies,
+  never during, so there is no echo/self-trigger loop. On machines without an
+  audio input device the loop starts, hits the real PortAudio error five times
+  and self-stops honestly — visible in status, never faked.
+
 ## [0.8.0] — 2026-12-14
 
 ### Added

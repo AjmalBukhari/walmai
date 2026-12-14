@@ -15,6 +15,13 @@ export function WindowControls({ floating = false }: { floating?: boolean }) {
   const [controls, setControls] = useState<WindowControlsApi | null>(null);
   const [maximized, setMaximized] = useState(false);
 
+  // The native window state is the source of truth: ask the backend after
+  // every maximize click, on mount, and whenever the window regains focus
+  // (covers snap layouts, Win+arrow, taskbar restores).
+  const syncMaximized = () => {
+    void controls?.isMaximized().then(setMaximized).catch(() => undefined);
+  };
+
   useEffect(() => {
     let alive = true;
     void whenPywebviewReady().then((c) => {
@@ -24,6 +31,18 @@ export function WindowControls({ floating = false }: { floating?: boolean }) {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!controls) return;
+    syncMaximized();
+    window.addEventListener('focus', syncMaximized);
+    window.addEventListener('resize', syncMaximized);
+    return () => {
+      window.removeEventListener('focus', syncMaximized);
+      window.removeEventListener('resize', syncMaximized);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controls]);
 
   if (!controls) return null;
 
@@ -85,7 +104,9 @@ export function WindowControls({ floating = false }: { floating?: boolean }) {
         maximized ? 'Restore' : 'Maximize',
         () => {
           controls.maximize();
-          setMaximized((m) => !m);
+          // Re-read the real native state a beat later (ShowWindow is async
+          // across the pywebview bridge).
+          window.setTimeout(syncMaximized, 120);
         },
         maximized ? <Copy size={floating ? 13 : 12} /> : <Square size={floating ? 13 : 12} />,
       )}

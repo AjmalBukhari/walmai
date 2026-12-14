@@ -67,6 +67,7 @@ class DesktopConfig:
 
     orb_color: str = "#e10600"  # WalmAI red — branding applies on top
     autostart: bool = False
+    hotkey: str = "<ctrl>+<alt>+w"  # global activate combo (pynput syntax)
 
 
 @dataclass
@@ -157,6 +158,8 @@ def _default_document() -> tomlkit.TOMLDocument:
     desktop = tomlkit.table()
     desktop.add("orb_color", "#e10600")
     desktop.add("autostart", False)
+    desktop.add(tomlkit.comment("global activate hotkey (pynput syntax: <ctrl>+<alt>+w)"))
+    desktop.add("hotkey", "<ctrl>+<alt>+w")
     doc.add("desktop", desktop)
 
     server = tomlkit.table()
@@ -242,6 +245,7 @@ def load_config() -> WalmAIConfig:
             desktop = DesktopConfig(
                 orb_color=str(desktop_tbl.get("orb_color", desktop.orb_color)),
                 autostart=bool(desktop_tbl.get("autostart", False)),
+                hotkey=str(desktop_tbl.get("hotkey", desktop.hotkey)),
             )
 
         server_tbl = raw.get("server", None)
@@ -332,6 +336,7 @@ def save_config(cfg: WalmAIConfig) -> None:
         desktop_tbl = doc["desktop"]
         desktop_tbl["orb_color"] = cfg.desktop.orb_color
         desktop_tbl["autostart"] = cfg.desktop.autostart
+        desktop_tbl["hotkey"] = cfg.desktop.hotkey
 
         if "server" not in doc:
             doc.add("server", tomlkit.table())

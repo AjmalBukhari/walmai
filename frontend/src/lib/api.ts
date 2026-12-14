@@ -1208,3 +1208,171 @@ export async function setInferenceSource(
 export const stageInferenceSource = (
   src: InferenceSource & { apiKey?: string },
 ): Promise<void> => setInferenceSource(src, { pending: true });
+
+// ---------------------------------------------------------------------------
+// WalmAI voice control (v0.9.0): conversation mode, engines, hotkey, wake word
+// ---------------------------------------------------------------------------
+
+export interface ConversationStatus {
+  running: boolean;
+  turns: number;
+  started_at: number;
+  last_turn_at: number;
+  max_minutes: number;
+  error: string;
+  stopped_reason: string;
+  recent: Array<{ ts: number; user: string; reply: string }>;
+}
+
+export async function fetchConversationStatus(): Promise<ConversationStatus> {
+  const res = await apiFetch('/v1/walmai/conversation/status');
+  if (!res.ok) throw new Error(`Conversation status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function startConversation(maxMinutes = 10): Promise<ConversationStatus> {
+  const res = await apiFetch('/v1/walmai/conversation/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ max_minutes: maxMinutes }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = body.error || body.stopped_reason || '';
+    } catch {
+      /* status-only message below */
+    }
+    throw new Error(detail || `Conversation start failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function stopConversation(): Promise<ConversationStatus> {
+  const res = await apiFetch('/v1/walmai/conversation/stop', { method: 'POST' });
+  if (!res.ok) throw new Error(`Conversation stop failed: ${res.status}`);
+  return res.json();
+}
+
+export interface VoiceEngines {
+  tts_backend: string;
+  stt_backend: string;
+  voicestudio_url: string;
+  tts_options: string[];
+  stt_options: string[];
+  voicestudio: {
+    reachable: boolean;
+    url?: string;
+    tts_active?: string;
+    asr_active?: string;
+    error?: string;
+  };
+}
+
+export async function fetchVoiceEngines(): Promise<VoiceEngines> {
+  const res = await apiFetch('/v1/walmai/voice/engines');
+  if (!res.ok) throw new Error(`Voice engines failed: ${res.status}`);
+  return res.json();
+}
+
+export async function setVoiceBackend(backend: {
+  tts_backend?: string;
+  stt_backend?: string;
+  voicestudio_url?: string;
+}): Promise<VoiceEngines> {
+  const res = await apiFetch('/v1/walmai/voice/backend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(backend),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = body.error || '';
+    } catch {
+      /* status-only message below */
+    }
+    throw new Error(detail || `Voice backend change failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export interface HotkeyStatus {
+  combo: string;
+  configured: string;
+  default: string;
+  available: boolean;
+  running: boolean;
+  error: string;
+}
+
+export async function fetchHotkey(): Promise<HotkeyStatus> {
+  const res = await apiFetch('/v1/walmai/hotkey');
+  if (!res.ok) throw new Error(`Hotkey status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function setHotkey(combo: string): Promise<HotkeyStatus> {
+  const res = await apiFetch('/v1/walmai/hotkey', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ combo }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = body.error || '';
+    } catch {
+      /* status-only message below */
+    }
+    throw new Error(detail || `Hotkey change failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export interface WakeStatus {
+  available: boolean;
+  models: string[];
+  available_models: string[];
+  listening: boolean;
+  active_model: string;
+  threshold: number;
+  detections: number;
+  last_detection: number;
+  error: string;
+  hint: string;
+}
+
+export async function fetchWakeStatus(): Promise<WakeStatus> {
+  const res = await apiFetch('/v1/walmai/wake/status');
+  if (!res.ok) throw new Error(`Wake status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function startWakeWord(model = 'alexa', threshold = 0.5): Promise<WakeStatus> {
+  const res = await apiFetch('/v1/walmai/wake/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, threshold }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = body.error || '';
+    } catch {
+      /* status-only message below */
+    }
+    throw new Error(detail || `Wake-word start failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function stopWakeWord(): Promise<WakeStatus> {
+  const res = await apiFetch('/v1/walmai/wake/stop', { method: 'POST' });
+  if (!res.ok) throw new Error(`Wake-word stop failed: ${res.status}`);
+  return res.json();
+}

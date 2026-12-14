@@ -12,6 +12,8 @@ export interface WindowControlsApi {
   minimize(): void;
   maximize(): void;
   close(): void;
+  /** True when the native window is maximised (source of truth). */
+  isMaximized(): Promise<boolean>;
   /** Begin a native window drag (title-bar behaviour, incl. snap). */
   drag(): void;
   /** Native edge-resize hit test at client coords (x, y). */
@@ -73,6 +75,14 @@ export function getWindowControls(): WindowControlsApi | null {
     minimize: () => void api.win_minimize(),
     maximize: () => void api.win_maximize(),
     close: () => void api.win_close(),
+    isMaximized: async () => {
+      try {
+        const fn = api.win_is_maximized;
+        return fn ? Boolean(await fn()) : false;
+      } catch {
+        return false;
+      }
+    },
     drag: () => void api.win_drag(),
     hitTest: (x: number, y: number) => void api.win_hit_test(x, y),
   };

@@ -95,6 +95,31 @@ class TestKeyId:
         assert hotkeys._key_id("<162>") == "ctrl"
 
 
+class TestComboValidation:
+    @pytest.mark.parametrize(
+        "combo",
+        ["<ctrl>+<alt>+w", "<ctrl>+<alt>+f12", "<shift>+k", "<ctrl>+<alt>+9", "f5", "<win>+<ctrl>+e"],
+    )
+    def test_valid_combos(self, combo):
+        ok, reason = hotkeys.validate_combo(combo)
+        assert ok, reason
+
+    @pytest.mark.parametrize("combo", ["", "+++", "<ctrl>+", "<ctrl>+<bogus key>!"])
+    def test_invalid_combos(self, combo):
+        ok, _reason = hotkeys.validate_combo(combo)
+        assert not ok
+
+    def test_set_combo_validates(self):
+        with pytest.raises(ValueError):
+            hotkeys.set_combo("<ctrl>+")
+
+    def test_set_combo_while_stopped_only_validates(self):
+        # not running -> no restart, status stays stopped
+        hotkeys.stop()
+        st = hotkeys.set_combo("<ctrl>+<alt>+m")
+        assert st["running"] is False
+
+
 class TestListener:
     def test_start_stop_status(self):
         if not hotkeys.available():

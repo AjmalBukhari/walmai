@@ -13,6 +13,9 @@ Endpoints (all under ``/v1/walmai``):
 * ``WS   /ws/stt``     — chunked STT: audio in, transcript out (Phase 2)
 * ``GET  /info``      — name, version, engines, wake-word state
 * ``GET  /wake/status``— wake-word availability + suggested models
+* ``GET/POST /conversation/{status,start,stop}`` — server-driven voice loop
+* ``GET/POST /voice/{engines,backend}`` — voice engine selection (live)
+* ``GET/POST /hotkey`` — global activate combo (validated, persisted)
 """
 
 from __future__ import annotations
@@ -332,13 +335,16 @@ def delete_file(fid: str) -> JSONResponse:
 @router.get("/info")
 def info() -> JSONResponse:
     from walmai import config as wconfig
+    from walmai import conversation as conversation_mod
     from walmai import hotkeys as hotkeys_mod
     from walmai import ultron_mount
     from walmai import wake_word as wake_word_mod
 
-    vc = wconfig.load_config().voice
+    cfg = wconfig.load_config()
+    vc = cfg.voice
     hk = hotkeys_mod.status()
     wl = wake_word_mod.status()
+    cv = conversation_mod.status()
     return JSONResponse(
         {
             "app": "walmai",
@@ -348,7 +354,13 @@ def info() -> JSONResponse:
             "wake_word": voice.wake_word_available(),
             "wake_word_models": voice.wake_word_models(),
             "wake_word_listening": bool(wl.get("running")),
-            "hotkey": {"available": hk.get("available"), "running": hk.get("running"), "combo": hk.get("hotkey") or hotkeys_mod.DEFAULT_HOTKEY, "error": hk.get("error", "")},
+            "conversation": {"running": bool(cv.get("running")), "turns": cv.get("turns", 0)},
+            "hotkey": {
+                "available": hk.get("available"),
+                "running": hk.get("running"),
+                "combo": cfg.desktop.hotkey or hotkeys_mod.DEFAULT_HOTKEY,
+                "error": hk.get("error", ""),
+            },
             "tts_voice": vc.tts_voice,
             "tts_backend": voice.tts_backend_name(),
             "stt_backend": voice.stt_backend_name(),
@@ -607,3 +619,165 @@ def wake_stop() -> JSONResponse:
     from walmai import wake_word
 
     return JSONResponse(wake_word.stop())
+
+
+# ---------------------------------------------------------------------------
+# Conversation mode — the server-driven, hands-free voice loop (v0.9.0)
+# ---------------------------------------------------------------------------
+
+
+class ConversationStartBody(BaseModel):
+    max_minutes: float = Field(default=10.0, ge=0.0, le=1440.0)
+
+
+@router.get("/conversation/status")
+def conversation_status() -> JSONResponse:
+    from walmai import conversation
+
+    return JSONResponse(conversation.status())
+
+
+@router.post("/conversation/start")
+def conversation_start(body: ConversationStartBody) -> JSONResponse:
+    """Start the continuous listen → answer → speak loop. 503 when it cannot
+    run (already-running is reported honestly in the body, not an error)."""
+    from walmai import conversation
+
+    st = conversation.start(max_minutes=body.max_minutes)
+    return JSONResponse(st, status_code=200 if st.get("running") else 503)
+
+
+@router.post("/conversation/stop")
+def conversation_stop() -> JSONResponse:
+    from walmai import conversation
+
+    return JSONResponse(conversation.stop())
+
+
+# ---------------------------------------------------------------------------
+# Voice engine control — backend selection lives in config, applied live
+# ---------------------------------------------------------------------------
+
+
+class VoiceBackendBody(BaseModel):
+    tts_backend: str = ""  # "" = leave unchanged; edge | voicestudio | auto
+    stt_backend: str = ""  # "" = leave; faster-whisper | voicestudio
+    voicestudio_url: str = ""  # "" = leave; any http(s) URL
+
+
+_TTS_BACKENDS = ("edge", "voicestudio", "auto")
+_STT_BACKENDS = ("faster-whisper", "voicestudio")
+
+
+@router.get("/voice/engines")
+def voice_engines() -> JSONResponse:
+    from walmai import voice
+
+    return JSONResponse(
+        {
+            "tts_backend": voice.tts_backend_name(),
+            "stt_backend": voice.stt_backend_name(),
+            "voicestudio_url": voice.voicestudio_url(),
+            "tts_options": list(_TTS_BACKENDS),
+            "stt_options": list(_STT_BACKENDS),
+            "voicestudio": voice.voicestudio_status(),
+        }
+    )
+
+
+@router.post("/voice/backend")
+def voice_backend_set(body: VoiceBackendBody) -> JSONResponse:
+    """Persist the voice engine choice (live — voice.py reads config per call,
+    no restart). Invalid values are rejected honestly with 400."""
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    if body.tts_backend:
+        b = body.tts_backend.strip().lower()
+        if b not in _TTS_BACKENDS:
+            return JSONResponse(
+                {"error": f"unknown tts backend '{body.tts_backend}'", "options": list(_TTS_BACKENDS)},
+                status_code=400,
+            )
+        cfg.voice.tts_backend = b
+    if body.stt_backend:
+        s = body.stt_backend.strip().lower()
+        if s not in _STT_BACKENDS:
+            return JSONResponse(
+                {"error": f"unknown stt backend '{body.stt_backend}'", "options": list(_STT_BACKENDS)},
+                status_code=400,
+            )
+        cfg.voice.stt_backend = s
+    if body.voicestudio_url.strip():
+        u = body.voicestudio_url.strip()
+        if not u.startswith(("http://", "https://")):
+            return JSONResponse({"error": "voicestudio_url must be an http(s) URL"}, status_code=400)
+        cfg.voice.voicestudio_url = u.rstrip("/")
+    wconfig.save_config(cfg)
+    from walmai import voice
+
+    return JSONResponse(
+        {
+            "ok": True,
+            "tts_backend": voice.tts_backend_name(),
+            "stt_backend": voice.stt_backend_name(),
+            "voicestudio_url": voice.voicestudio_url(),
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Global hotkey — combo customization (persisted; live in this process)
+# ---------------------------------------------------------------------------
+
+
+class HotkeyBody(BaseModel):
+    combo: str = Field(..., max_length=120)
+
+
+@router.get("/hotkey")
+def hotkey_get() -> JSONResponse:
+    from walmai import config as wconfig
+    from walmai import hotkeys as hotkeys_mod
+
+    cfg_combo = wconfig.load_config().desktop.hotkey
+    st = hotkeys_mod.status()
+    return JSONResponse(
+        {
+            "combo": st.get("hotkey") or cfg_combo or hotkeys_mod.DEFAULT_HOTKEY,
+            "configured": cfg_combo,
+            "default": hotkeys_mod.DEFAULT_HOTKEY,
+            "available": st.get("available"),
+            "running": st.get("running"),
+            "error": st.get("error", ""),
+        }
+    )
+
+
+@router.post("/hotkey")
+def hotkey_set(body: HotkeyBody) -> JSONResponse:
+    """Validate + persist a new global hotkey combo. The desktop app picks the
+    new combo up on its next start; a running hook in *this* process restarts
+    immediately. Invalid combos are rejected with 400 — never silently."""
+    from walmai import config as wconfig
+    from walmai import hotkeys as hotkeys_mod
+
+    ok, reason = hotkeys_mod.validate_combo(body.combo)
+    if not ok:
+        return JSONResponse({"error": reason}, status_code=400)
+    combo = body.combo.strip()
+    cfg = wconfig.load_config()
+    cfg.desktop.hotkey = combo
+    wconfig.save_config(cfg)
+    st = hotkeys_mod.status()
+    restarted = False
+    if st.get("running"):
+        try:
+            hotkeys_mod.set_combo(combo)
+            restarted = True
+        except Exception:
+            restarted = False
+    return JSONResponse(
+        {"ok": True, "combo": combo, "restarted_live": restarted,
+         "note": "the desktop app applies the new combo on its next start"}
+    )

@@ -16,7 +16,6 @@ import { AudioVisualizer } from '../components/audio/AudioVisualizer';
 import { WindowControls } from '../components/shell/WindowControls';
 import { useOrbState } from '../lib/orbState';
 import { useSpeech } from '../hooks/useSpeech';
-import { chromeMouseDown } from '../lib/windowControls';
 
 function useOrbSize(): number {
   const [size, setSize] = useState(() =>
@@ -63,21 +62,12 @@ export function HomePage() {
     }
   }, [speech, navigate]);
 
-  // Pressing the empty space around the orb drags the desktop window
-  // (outer 8px of any edge resizes it instead).
-  const handleBackgroundMouseDown = useCallback((e: React.MouseEvent) => {
-    const target = e.target as HTMLElement;
-    if (target.closest('button')) return;
-    chromeMouseDown(e);
-  }, []);
-
   const recording = speech.state === 'recording';
   const transcribing = speech.state === 'transcribing';
 
   return (
     <div
       className="flex-1 overflow-hidden wm-aurora relative"
-      onMouseDown={handleBackgroundMouseDown}
     >
       {/* Custom window chrome (desktop shell only) */}
       <div className="absolute top-2 right-2 z-30">

@@ -374,6 +374,72 @@ def build_cli():
         console.print("Wake-word listener stopped.")
 
     @cli.command()
+    @click.argument("action", type=click.Choice(["status", "start", "stop"]))
+    @click.option("--minutes", default=10.0, type=float, help="auto-stop after N minutes (0 = no limit)")
+    def conversation(action, minutes):
+        """Server-driven hands-free voice loop: walmai conversation start|stop|status."""
+        import time as _time
+
+        from walmai import conversation as conv
+
+        console = _console()
+        if action == "start":
+            st = conv.start(max_minutes=minutes)
+            if not st.get("running"):
+                console.print(f"[red]Conversation not running: {st.get('error') or st.get('stopped_reason') or 'unknown'}[/red]")
+                raise SystemExit(1)
+            console.print(f"[green]✓ Conversation mode ({minutes or '∞'} min limit) — speak; say 'goodbye' to end.[/green]")
+            try:
+                while conv.status().get("running"):
+                    _time.sleep(0.5)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                conv.stop()
+            st = conv.status()
+            console.print(f"Conversation ended ({st.get('stopped_reason') or 'stopped'}) · turns: {st.get('turns', 0)}")
+            return
+        if action == "stop":
+            st = conv.stop()
+            console.print(f"Conversation stopped · turns: {st.get('turns', 0)}")
+            return
+        st = conv.status()
+        console.print(f"running: {st['running']} · turns: {st['turns']} · limit: {st['max_minutes'] or '∞'} min")
+        if st.get("error"):
+            console.print(f"[yellow]{st['error']}[/yellow]")
+        from walmai import branding
+
+        name = branding.get_name()
+        for t in st.get("recent", [])[-5:]:
+            console.print(f"  [dim]{time.strftime('%H:%M:%S', time.localtime(t['ts']))}[/dim] you: {t['user'][:80]}")
+            if t.get("reply"):
+                console.print(f"  [dim]{' ' * 8}[/dim]{name}: {t['reply'][:80]}")
+
+    @cli.command()
+    @click.option("--combo", default=None, help="new hotkey, pynput syntax, e.g. '<ctrl>+<alt>+f12'")
+    def hotkey(combo):
+        """Show or change the global activate hotkey: walmai hotkey [--combo ...]."""
+        from walmai import hotkeys as hk
+        from walmai.config import load_config, save_config
+
+        console = _console()
+        cfg = load_config()
+        if combo is None:
+            st = hk.status()
+            console.print(f"configured: [cyan]{cfg.desktop.hotkey or hk.DEFAULT_HOTKEY}[/cyan] (default {hk.DEFAULT_HOTKEY})")
+            console.print(f"available: {st['available']} · running in this process: {st['running']}")
+            if st.get("error"):
+                console.print(f"[yellow]{st['error']}[/yellow]")
+            return
+        ok, reason = hk.validate_combo(combo)
+        if not ok:
+            console.print(f"[red]Invalid hotkey: {reason}[/red]")
+            raise SystemExit(1)
+        cfg.desktop.hotkey = combo.strip()
+        save_config(cfg)
+        console.print(f"[green]✓ Hotkey set to '{combo.strip()}'.[/green] The desktop app applies it on next start.")
+
+    @cli.command()
     @click.option("--port", default=None, type=int)
     def serve(port):
         """API server foreground mein chalayein."""
@@ -463,10 +529,10 @@ def build_cli():
 
         report = ultron_mount.mount_report()
         if report["mounted"]:
-            rows.append(("OpenUltron routes", f"[green]{len(report['mounted'])} group(s) mounted[/green] (managed-agents, approvals, connectors, research, …)"))
+            rows.append(("Feature-parity routes", f"[green]{len(report['mounted'])} group(s) mounted[/green] (managed-agents, approvals, connectors, research, …)"))
         else:
             src = ultron_mount.find_ultron_src()
-            rows.append(("OpenUltron routes", "[dim]not mounted — OpenUltron checkout not found (set WALMAI_ULTRON_SRC)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
+            rows.append(("Feature-parity routes", "[dim]not mounted — voice-layer checkout not found (set WALMAI_ULTRON_SRC)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
         if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
             vs = voice_mod.voicestudio_status()
             if vs.get("reachable"):
