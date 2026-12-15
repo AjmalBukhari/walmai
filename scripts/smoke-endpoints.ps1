@@ -84,6 +84,14 @@ Invoke-Check "POST /system/access on->off (POST-only route)" {
     Invoke-RestMethod "$base/v1/walmai/system/access" -Method Post -Body (@{ enabled = $false } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30 | Out-Null
     'access toggled on and restored off'
 }
+Invoke-Check "system access upgrade: volume + media + window + power" {
+    Invoke-RestMethod "$base/v1/walmai/system/access" -Method Post -Body (@{ enabled = $true } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30 | Out-Null
+    $vol = Get-Json "$base/v1/walmai/system/volume"
+    $win = Get-Json "$base/v1/walmai/system/window"
+    $media = Invoke-RestMethod "$base/v1/walmai/system/media" -Method Post -Body (@{ action = 'play_pause' } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
+    $pwr = Invoke-RestMethod "$base/v1/walmai/system/power" -Method Post -Body (@{ action = 'cancel_shutdown' } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
+    "volume=$($vol.volume) window='$($win.title)' media_ok=$($media.ok) power=$($pwr.result)"
+}
 Invoke-Check "POST /inference/provider round-trip" {
     $before = Get-Json "$base/v1/walmai/inference/provider"
     $r = Get-Json "$base/v1/walmai/inference/provider" -Method Post -Body ($before | ConvertTo-Json)

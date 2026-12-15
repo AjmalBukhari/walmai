@@ -113,7 +113,11 @@ def foreground_window() -> dict[str, Any]:
     if not _is_windows():
         raise SystemAccessUnsupported("window control is Windows-only")
     user32 = ctypes.windll.user32
-    hwnd = _foreground_hwnd()
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        # No foreground window right now (different desktop session, or a
+        # transient state) — honest empty result, not an error.
+        return {"title": "", "hwnd": 0, "x": None, "y": None, "width": None, "height": None}
     length = user32.GetWindowTextLengthW(hwnd)
     buf = ctypes.create_unicode_buffer(length + 1)
     user32.GetWindowTextW(hwnd, buf, length + 1)
