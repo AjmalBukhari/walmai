@@ -149,15 +149,19 @@ def window_action(action: str, x: int | None = None, y: int | None = None,
     if not _is_windows():
         raise SystemAccessUnsupported("window control is Windows-only")
     action = (action or "").strip().lower()
-    user32 = ctypes.windll.user32
-    hwnd = _foreground_hwnd()
     if action in ("minimize", "maximize", "restore"):
+        user32 = ctypes.windll.user32
+        hwnd = _foreground_hwnd()
         cmd = {"minimize": _SHOW_MINIMIZE, "maximize": _SHOW_MAXIMIZE, "restore": _SHOW_RESTORE}[action]
         user32.ShowWindow(hwnd, cmd)
         audit("window_action", action)
     elif action in ("move", "resize"):
+        # Validate geometry BEFORE touching the foreground window: a missing
+        # window must not mask a bad request (and vice versa).
         if x is None or y is None or width is None or height is None:
             raise ValueError("move/resize require x, y, width and height")
+        user32 = ctypes.windll.user32
+        hwnd = _foreground_hwnd()
         ok = user32.MoveWindow(hwnd, int(x), int(y), int(width), int(height), True)
         if not ok:
             raise OSError("MoveWindow failed")
