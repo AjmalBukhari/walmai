@@ -155,6 +155,24 @@ def persona_system_prompt() -> str:
         extra = _automation.active_skills_prompt()
         if extra:
             base += extra
+        # Live system awareness: the model must KNOW what it can really do
+        # right now (master switch, volume, foreground window, real specs) —
+        # regenerated per chat request so answers are never stale guesses.
+        try:
+            from walmai import system_access as _sa
+
+            base += _sa.context_prompt()
+        except Exception:
+            pass
+        # Answer guide LAST (small models follow the most recent instruction
+        # most reliably): identity questions get a short identity sentence,
+        # everything else gets a direct answer with no identity preamble.
+        base += (
+            f"\n\nAnswer guide: if the user asks who you are or what your name "
+            f"is, answer with one short sentence: \"I am {n}, a personal AI "
+            "assistant running locally on the user's device.\" Every other "
+            "question gets a direct answer with NO identity preamble."
+        )
         try:
             cfg = _config.load_config()
             if cfg.token_saver.caveman_mode:

@@ -30,6 +30,31 @@ def test_persona_prompt_uses_name():
     assert "Friday" in prompt
 
 
+def test_context_prompt_tracks_master_switch():
+    """The chat persona must know the LIVE system-access state + real specs."""
+    from walmai import system_access
+
+    cfg = config.load_config()
+    cfg.system.access_enabled = False
+    config.save_config(cfg)
+    p = system_access.context_prompt()
+    assert "DISABLED" in p
+
+    cfg.system.access_enabled = True
+    config.save_config(cfg)
+    p = system_access.context_prompt()
+    assert "ENABLED" in p
+    assert "screenshot" in p.lower()
+    # live readings are part of the prompt (real values or honest 'unavailable')
+    assert "master volume" in p.lower()
+
+    # the persona wires it in — every chat request sees the live state
+    persona = branding.persona_system_prompt()
+    assert "SYSTEM ACCESS is ENABLED" in persona
+    # and the answer guide keeps identity answers short
+    assert "Answer guide" in persona
+
+
 def test_tts_line_prefix():
     branding.set_name("Jarivs")
     assert branding.tts_line("hello", name_it=True).startswith("Jarivs")

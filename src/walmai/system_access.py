@@ -659,6 +659,11 @@ def _vitals() -> dict[str, Any]:
             out["battery"] = None
         out["os"] = platform.platform()
         out["hostname"] = platform.node()
+        try:
+            cpu = platform.processor()
+            out["cpu_name"] = cpu if cpu else "unknown"
+        except Exception:
+            pass
     except Exception:
         pass  # vitals are best-effort; the page still works without them
     return out
@@ -692,3 +697,85 @@ def info() -> dict[str, Any]:
         except Exception:
             out["volume"] = None
     return out
+
+
+def context_prompt() -> str:
+    """Live system-awareness block for the chat system prompt.
+
+    The model only answers "can you access my system?" truthfully if it KNOWS
+    what it can really do right now. This block is regenerated on every chat
+    request, so it always reflects the live master switch, the live master
+    volume, the live foreground window and the real machine specs — never a
+    stale guess.
+    """
+    try:
+        cfg = load_config()
+    except Exception:
+        return ""
+    if not cfg.system.access_enabled:
+        return (
+            "\n\nSYSTEM ACCESS is currently DISABLED: you cannot touch the machine "
+            "right now (no screenshot, mouse, keyboard, volume, window or power "
+            "control). If the user asks, tell them to enable it in Settings → "
+            "System access."
+        )
+    parts: list[str] = [
+        "\n\nSYSTEM ACCESS is ENABLED. These are YOUR real abilities right now — "
+        "when the user asks whether you can access their system, answer YES and "
+        "describe these in the present tense (never hypothetically):",
+        "• take a screenshot of the primary monitor (real PNG)",
+        "• move / click / double-click / scroll the mouse",
+        "• type text and press keys (real SendInput events)",
+        "• read the foreground window and minimise / maximise / restore / move it",
+        "• send media keys (play-pause, next, previous, stop) and hardware volume keys",
+        "• lock the workstation, sleep, shut down (with cancel), launch files/URLs/apps",
+        "• run shell commands (workflow 'system' steps)",
+        "• every action is written to the audit log (~/.walmai/system-audit.jsonl)",
+    ]
+    # Live readings — real values, injected per request.
+    live: list[str] = []
+    try:
+        vol = volume_get()
+        live.append(
+            f"master volume: {round(vol * 100)}%" if vol is not None else "master volume: unavailable"
+        )
+    except Exception:
+        pass
+    try:
+        win = foreground_window()
+        if win.get("title"):
+            live.append(f"foreground window: {win['title']}")
+        else:
+            live.append("foreground window: (none focused)")
+    except Exception:
+        pass
+    v = _vitals()
+    if v.get("cpu_name"):
+        live.append(f"CPU: {v['cpu_name']}")
+    if v.get("ram"):
+        ram = v["ram"]
+        live.append(
+            f"RAM: {ram['used'] / 2**30:.1f} / {ram['total'] / 2**30:.1f} GB in use ({ram['percent']:.0f}%)"
+        )
+    if v.get("disk"):
+        d = v["disk"]
+        live.append(
+            f"disk {d['drive']}: {d['used'] / 2**30:.0f} / {d['total'] / 2**30:.0f} GB used ({d['percent']:.0f}%)"
+        )
+    if v.get("uptime_s") is not None:
+        s = int(v["uptime_s"])
+        live.append(f"system uptime: {s // 86400}d {(s % 86400) // 3600}h {(s % 3600) // 60}m")
+    if v.get("battery"):
+        b = v["battery"]
+        live.append(f"battery: {b['percent']}%{' (plugged in)' if b['plugged_in'] else ''}")
+    if v.get("os"):
+        live.append(f"OS: {v['os']}")
+    if v.get("hostname"):
+        live.append(f"hostname: {v['hostname']}")
+    if live:
+        parts.append(
+            "\nLIVE SYSTEM STATE (real readings, right now — use these exact "
+            "values when the user asks about the machine or its specs):"
+        )
+        parts.extend(f"• {line}" for line in live)
+    return "\n".join(parts)
