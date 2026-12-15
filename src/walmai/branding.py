@@ -166,12 +166,17 @@ def persona_system_prompt() -> str:
             pass
         # Answer guide LAST (small models follow the most recent instruction
         # most reliably): identity questions get a short identity sentence,
-        # everything else gets a direct answer with no identity preamble.
+        # everything else gets a direct answer with no identity preamble, and
+        # structured answers come out as real Markdown (the chat renders it).
         base += (
             f"\n\nAnswer guide: if the user asks who you are or what your name "
             f"is, answer with one short sentence: \"I am {n}, a personal AI "
             "assistant running locally on the user's device.\" Every other "
-            "question gets a direct answer with NO identity preamble."
+            "question gets a direct answer with NO identity preamble. "
+            "Format structured answers as Markdown — the chat renders it: "
+            "start with a heading like \"## System Specifications\", then "
+            "put each list item on its own line as \"- **Label:** value\". "
+            "Use triple-backtick fences only for real code, never for lists."
         )
         try:
             cfg = _config.load_config()

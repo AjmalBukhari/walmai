@@ -735,6 +735,13 @@ def context_prompt() -> str:
     # Live readings — real values, injected per request.
     live: list[str] = []
     try:
+        from datetime import datetime
+
+        now = datetime.now()
+        live.append(f"current time: {now.strftime('%A, %Y-%m-%d %H:%M')} (local)")
+    except Exception:
+        pass
+    try:
         vol = volume_get()
         live.append(
             f"master volume: {round(vol * 100)}%" if vol is not None else "master volume: unavailable"
