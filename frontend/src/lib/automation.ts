@@ -124,6 +124,25 @@ export interface SkillsPayload {
   library_dirs: string[];
 }
 
+export interface SystemVitals {
+  cpu_percent?: number;
+  ram?: { used: number; total: number; percent: number };
+  disk?: { used: number; total: number; percent: number; drive: string };
+  uptime_s?: number;
+  battery?: { percent: number; plugged_in: boolean } | null;
+  os?: string;
+  hostname?: string;
+}
+
+export interface ForegroundWindow {
+  title: string;
+  hwnd: number;
+  x: number | null;
+  y: number | null;
+  width: number | null;
+  height: number | null;
+}
+
 export interface SystemInfo {
   platform: string;
   supported: boolean;
@@ -131,6 +150,9 @@ export interface SystemInfo {
   screen: Record<string, number>;
   cursor: { x: number; y: number };
   audit_entries: number;
+  vitals?: SystemVitals;
+  foreground_window?: ForegroundWindow | null;
+  volume?: number | null;
 }
 
 export interface AuditEntry {
@@ -342,6 +364,44 @@ export async function launchTarget(target: string): Promise<{ ok: boolean }> {
 export async function fetchAudit(limit = 50): Promise<AuditEntry[]> {
   const body = await jsonFetch<{ entries: AuditEntry[] }>(`/v1/walmai/system/audit?limit=${limit}`);
   return body.entries ?? [];
+}
+
+export async function clearAudit(): Promise<{ ok: boolean; removed: number }> {
+  return jsonFetch('/v1/walmai/system/audit', { method: 'DELETE' });
+}
+
+export async function fetchVolume(): Promise<{ volume: number | null }> {
+  return jsonFetch('/v1/walmai/system/volume');
+}
+
+export async function postVolume(input: {
+  action: 'up' | 'down' | 'mute' | 'set';
+  level?: number;
+  steps?: number;
+}): Promise<{ ok: boolean; volume: number | null }> {
+  return jsonFetch('/v1/walmai/system/volume', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function postMedia(action: string): Promise<{ ok: boolean }> {
+  return jsonFetch('/v1/walmai/system/media', { method: 'POST', body: JSON.stringify({ action }) });
+}
+
+export async function fetchWindow(): Promise<ForegroundWindow> {
+  return jsonFetch<ForegroundWindow>('/v1/walmai/system/window');
+}
+
+export async function postWindow(input: {
+  action: 'minimize' | 'maximize' | 'restore' | 'move' | 'resize';
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}): Promise<ForegroundWindow> {
+  return jsonFetch('/v1/walmai/system/window', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function postPower(action: 'lock' | 'sleep' | 'shutdown' | 'cancel_shutdown'): Promise<{ ok: boolean; result: string }> {
+  return jsonFetch('/v1/walmai/system/power', { method: 'POST', body: JSON.stringify({ action }) });
 }
 
 // ---------------------------------------------------------------------------

@@ -419,6 +419,100 @@ def system_audit(limit: int = 50) -> JSONResponse:
     return JSONResponse({"entries": system_access.audit_tail(limit)})
 
 
+class VolumeBody(BaseModel):
+    action: str = Field(..., pattern="^(up|down|mute|set)$")
+    level: float | None = Field(default=None, ge=0.0, le=1.0)
+    steps: int = Field(default=1, ge=1, le=50)
+
+
+class MediaBody(BaseModel):
+    action: str = Field(..., min_length=1, max_length=32)
+
+
+class WindowBody(BaseModel):
+    action: str = Field(..., pattern="^(minimize|maximize|restore|move|resize)$")
+    x: int | None = None
+    y: int | None = None
+    width: int | None = None
+    height: int | None = None
+
+
+class PowerBody(BaseModel):
+    action: str = Field(..., pattern="^(lock|sleep|shutdown|cancel_shutdown)$")
+
+
+@router.get("/system/volume")
+def get_volume() -> JSONResponse:
+    from walmai import system_access
+
+    try:
+        return JSONResponse({"volume": system_access.volume_get()})
+    except system_access.SystemAccessDenied as exc:
+        return _err(str(exc), 403)
+
+
+@router.post("/system/volume")
+def set_volume(body: VolumeBody) -> JSONResponse:
+    from walmai import system_access
+
+    result = _guard(_volume_impl, body)
+    return result if isinstance(result, JSONResponse) else JSONResponse({"ok": True, "volume": result})
+
+
+def _volume_impl(body: VolumeBody):
+    from walmai import system_access
+
+    if body.action == "set":
+        if body.level is None:
+            raise ValueError("set requires level (0.0-1.0)")
+        system_access.volume_set(body.level)
+    else:
+        system_access.volume_steps(body.action, body.steps)
+    return system_access.volume_get()
+
+
+@router.post("/system/media")
+def media_action(body: MediaBody) -> JSONResponse:
+    from walmai import system_access
+
+    result = _guard(system_access.media_action, body.action)
+    return result if isinstance(result, JSONResponse) else JSONResponse({"ok": True})
+
+
+@router.get("/system/window")
+def get_window() -> JSONResponse:
+    from walmai import system_access
+
+    result = _guard(system_access.foreground_window)
+    return result if isinstance(result, JSONResponse) else JSONResponse(result)
+
+
+@router.post("/system/window")
+def window_action(body: WindowBody) -> JSONResponse:
+    from walmai import system_access
+
+    result = _guard(
+        system_access.window_action, body.action, body.x, body.y, body.width, body.height
+    )
+    return result if isinstance(result, JSONResponse) else JSONResponse(result)
+
+
+@router.post("/system/power")
+def power_action(body: PowerBody) -> JSONResponse:
+    from walmai import system_access
+
+    result = _guard(system_access.power_action, body.action)
+    return result if isinstance(result, JSONResponse) else JSONResponse({"ok": True, "result": result})
+
+
+@router.delete("/system/audit")
+def clear_audit() -> JSONResponse:
+    from walmai import system_access
+
+    removed = system_access.audit_clear()
+    return JSONResponse({"ok": True, "removed": removed})
+
+
 # ---------------------------------------------------------------------------
 # Inference — custom llama.cpp endpoint
 # ---------------------------------------------------------------------------

@@ -65,6 +65,11 @@ import {
   setSystemAccess,
   takeScreenshot,
   fetchAudit,
+  clearAudit,
+  postVolume,
+  postMedia,
+  postWindow,
+  postPower,
   setOrbColor,
   type SystemInfo,
   type AuditEntry,
@@ -407,13 +412,49 @@ function SystemAccessPanel() {
     }
   };
 
+  const act = async (key: string, fn: () => Promise<unknown>, okText?: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      if (okText) toast.success(okText);
+      await refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const enabled = info?.access_enabled ?? false;
+  const vitals = info?.vitals;
+  const win = info?.foreground_window;
+  const volPct = info?.volume != null ? Math.round(info.volume * 100) : null;
+
+  const miniBtn = (label: string, key: string, fn: () => Promise<unknown>, okText?: string) => (
+    <button
+      onClick={() => void act(key, fn, okText)}
+      disabled={!enabled || busy === key}
+      className="text-xs px-2.5 py-1 rounded-lg outline-none cursor-pointer disabled:opacity-50"
+      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+    >
+      {busy === key ? '…' : label}
+    </button>
+  );
+
+  const fmtGb = (n?: number) => (n == null ? '—' : `${(n / 1073741824).toFixed(1)} GB`);
+  const fmtUptime = (s?: number) => {
+    if (s == null) return '—';
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return d > 0 ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
+  };
 
   return (
     <>
       <SettingRow
         label="System access"
-        description="Lets the assistant move the mouse, type and capture the screen (workflow 'system' steps). Off by default; every action is logged to ~/.walmai/system-audit.jsonl."
+        description="Lets the assistant move the mouse, type, capture the screen, set volume, control windows and send power actions (workflow 'system' steps). Off by default; every action is logged to ~/.walmai/system-audit.jsonl."
       >
         <button
           onClick={() => void toggle(!enabled)}
@@ -427,6 +468,69 @@ function SystemAccessPanel() {
         >
           {busy === 'access' ? '…' : enabled ? 'Enabled — click to disable' : 'Disabled — click to enable'}
         </button>
+      </SettingRow>
+      <SettingRow label="Device vitals" description="Real OS readings — RAM, disk, uptime, battery. Best-effort: a reading is hidden where the OS refuses it.">
+        {vitals ? (
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            <div>RAM: {vitals.ram ? `${vitals.ram.percent.toFixed(0)}% used (${fmtGb(vitals.ram.used)} / ${fmtGb(vitals.ram.total)})` : '—'}</div>
+            <div>Disk: {vitals.disk ? `${vitals.disk.percent.toFixed(0)}% used (${fmtGb(vitals.disk.used)} / ${fmtGb(vitals.disk.total)})` : '—'}</div>
+            <div>Uptime: {fmtUptime(vitals.uptime_s)}</div>
+            <div>Battery: {vitals.battery ? `${vitals.battery.percent}%${vitals.battery.plugged_in ? ' · plugged in' : ''}` : 'no battery (desktop / AC)'}</div>
+            <div className="col-span-2 truncate" style={{ color: 'var(--color-text-tertiary)' }}>
+              {vitals.hostname ?? '—'} · {vitals.os ?? '—'}
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{msg || 'Loading…'}</span>
+        )}
+      </SettingRow>
+      <SettingRow label="Volume & media keys" description="Master volume through the real Windows waveOut API. Media buttons send real hardware key events.">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={volPct ?? 0}
+              onChange={(e) => void act('vol', () => postVolume({ action: 'set', level: Number(e.target.value) / 100 }))}
+              disabled={!enabled}
+              className="w-44 disabled:opacity-50"
+              style={{ accentColor: 'var(--color-accent, #e10600)' }}
+            />
+            <span className="text-xs hud-mono" style={{ color: 'var(--color-text-secondary)' }}>{volPct != null ? `${volPct}%` : '—'}</span>
+          </div>
+          <div className="flex gap-1.5 flex-wrap">
+            {miniBtn('Play / Pause', 'media-pp', () => postMedia('play_pause'))}
+            {miniBtn('Next', 'media-next', () => postMedia('next'))}
+            {miniBtn('Previous', 'media-prev', () => postMedia('prev'))}
+            {miniBtn('Stop', 'media-stop', () => postMedia('stop'))}
+          </div>
+        </div>
+      </SettingRow>
+      <SettingRow
+        label="Window control"
+        description={
+          win
+            ? `Foreground window: ${win.title || '(untitled)'}${win.width != null ? ` · ${win.width}×${win.height}` : ''} — real Win32 ShowWindow.`
+            : 'Reads and controls the foreground window (minimise / maximise / restore).'
+        }
+      >
+        <div className="flex gap-1.5 flex-wrap">
+          {miniBtn('Minimise', 'win-min', () => postWindow({ action: 'minimize' }))}
+          {miniBtn('Maximise', 'win-max', () => postWindow({ action: 'maximize' }))}
+          {miniBtn('Restore', 'win-rest', () => postWindow({ action: 'restore' }))}
+        </div>
+      </SettingRow>
+      <SettingRow label="Power" description="Real OS power actions — gated by the same master switch and audited.">
+        <div className="flex gap-1.5 flex-wrap">
+          {miniBtn('Lock', 'pwr-lock', () => postPower('lock'))}
+          {miniBtn('Sleep', 'pwr-sleep', () => postPower('sleep'))}
+          {miniBtn('Shut down…', 'pwr-shut', () => {
+            if (!window.confirm('Shut down in 10 seconds? ("Cancel shutdown" aborts it)')) return Promise.resolve(null);
+            return postPower('shutdown');
+          })}
+          {miniBtn('Cancel shutdown', 'pwr-cancel', () => postPower('cancel_shutdown'))}
+        </div>
       </SettingRow>
       <SettingRow label="Screen capture" description={info ? `Platform: ${info.platform}${info.supported ? '' : ' (control unsupported here)'}` : msg}>
         <div className="flex gap-2 items-center">
@@ -444,15 +548,18 @@ function SystemAccessPanel() {
         </div>
       </SettingRow>
       <SettingRow label="Audit log" description={audit.length ? `${audit.length} recent action(s) — newest first` : 'No actions recorded yet.'}>
-        {audit.length > 0 && (
-          <div className="hud-mono flex flex-col gap-0.5" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', maxHeight: 120, overflowY: 'auto' }}>
-            {audit.map((e, i) => (
-              <div key={i} className="truncate">
-                {new Date(e.ts * 1000).toLocaleTimeString()} — <span style={{ color: 'var(--color-text-secondary)' }}>{e.action}</span> {e.detail}
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="flex flex-col gap-1.5">
+          {miniBtn('Clear history', 'audit-clear', () => clearAudit(), 'Audit history cleared.')}
+          {audit.length > 0 && (
+            <div className="hud-mono flex flex-col gap-0.5" style={{ fontSize: '0.6875rem', color: 'var(--color-text-tertiary)', maxHeight: 120, overflowY: 'auto' }}>
+              {audit.map((e, i) => (
+                <div key={i} className="truncate">
+                  {new Date(e.ts * 1000).toLocaleTimeString()} — <span style={{ color: 'var(--color-text-secondary)' }}>{e.action}</span> {e.detail}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </SettingRow>
     </>
   );

@@ -410,6 +410,64 @@ def test_routes_system_gating(client):
     assert body["mime"] == "image/png" and body["bytes"] > 0
 
 
+def test_routes_system_volume_media_window_power(client):
+    # --- Volume: gated while disabled --------------------------------------
+    r = client.get("/v1/walmai/system/volume")
+    assert r.status_code == 403
+    r = client.post("/v1/walmai/system/volume", json={"action": "set", "level": 0.5})
+    assert r.status_code == 403
+
+    client.post("/v1/walmai/system/access", json={"enabled": True})
+
+    # Real waveOut round-trip: set 0.5 -> read it back (None only when the
+    # machine truly has no waveOut device — honest, not faked).
+    r = client.post("/v1/walmai/system/volume", json={"action": "set", "level": 0.5})
+    assert r.status_code == 200
+    v = r.json()["volume"]
+    assert v is None or abs(v - 0.5) < 0.01
+    r = client.get("/v1/walmai/system/volume")
+    assert r.status_code == 200
+
+    # --- Media keys: unknown action -> honest 400 ---------------------------
+    r = client.post("/v1/walmai/system/media", json={"action": "bogus-action"})
+    assert r.status_code == 400
+    r = client.post("/v1/walmai/system/media", json={"action": "play_pause"})
+    assert r.status_code == 200  # real keybd_event, harmless
+
+    # --- Window: real foreground read; move without geometry -> 400 ---------
+    r = client.get("/v1/walmai/system/window")
+    assert r.status_code == 200
+    assert "title" in r.json()
+    r = client.post("/v1/walmai/system/window", json={"action": "move"})
+    assert r.status_code == 400
+
+    # --- Power: unknown action rejected; cancel_shutdown is always safe -----
+    r = client.post("/v1/walmai/system/power", json={"action": "explode"})
+    assert r.status_code == 422  # pydantic pattern rejects it
+    r = client.post("/v1/walmai/system/power", json={"action": "cancel_shutdown"})
+    assert r.status_code == 200
+
+    # --- Audit clear: removes everything, the clear itself is audited -------
+    r = client.delete("/v1/walmai/system/audit")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    r = client.get("/v1/walmai/system/audit")
+    actions = [e["action"] for e in r.json()["entries"]]
+    assert actions == ["audit_cleared"]
+
+
+def test_wave_out_packing():
+    from walmai import system_access
+
+    assert system_access._wave_out_packed(0.0) == 0
+    assert system_access._wave_out_packed(1.0) == 0xFFFFFFFF
+    # 0.25 -> 16383.75 rounds to 16384 (0x4000) in both channels
+    assert system_access._wave_out_packed(0.25) == (0x4000 << 16) | 0x4000
+    # clamped, never overflows the 16-bit channels
+    assert system_access._wave_out_packed(-1.0) == 0
+    assert system_access._wave_out_packed(2.0) == 0xFFFFFFFF
+
+
 def test_routes_schedules_and_teams(client):
     r = client.post("/v1/walmai/schedules", json={"prompt": "hi", "schedule_type": "interval", "schedule_value": "60"})
     assert r.status_code == 200

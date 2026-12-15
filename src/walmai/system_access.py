@@ -91,6 +91,129 @@ def run_command(command: str, timeout: float = 60.0) -> tuple[str, int]:
 
 
 # ---------------------------------------------------------------------------
+# Window control (foreground window — real Win32)
+# ---------------------------------------------------------------------------
+
+_SHOW_MINIMIZE = 6
+_SHOW_MAXIMIZE = 3
+_SHOW_RESTORE = 9
+
+
+def _foreground_hwnd() -> int:
+    user32 = ctypes.windll.user32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        raise RuntimeError("no foreground window")
+    return int(hwnd)
+
+
+def foreground_window() -> dict[str, Any]:
+    """Title + geometry of the current foreground window (real)."""
+    _require_enabled()
+    if not _is_windows():
+        raise SystemAccessUnsupported("window control is Windows-only")
+    user32 = ctypes.windll.user32
+    hwnd = _foreground_hwnd()
+    length = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buf, length + 1)
+    rect = _RECT()
+    ok = user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    return {
+        "title": buf.value,
+        "hwnd": hwnd,
+        "x": rect.left if ok else None,
+        "y": rect.top if ok else None,
+        "width": (rect.right - rect.left) if ok else None,
+        "height": (rect.bottom - rect.top) if ok else None,
+    }
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+def window_action(action: str, x: int | None = None, y: int | None = None,
+                  width: int | None = None, height: int | None = None) -> dict[str, Any]:
+    """Minimise/maximise/restore/move/resize the foreground window (real)."""
+    _require_enabled()
+    if not _is_windows():
+        raise SystemAccessUnsupported("window control is Windows-only")
+    action = (action or "").strip().lower()
+    user32 = ctypes.windll.user32
+    hwnd = _foreground_hwnd()
+    if action in ("minimize", "maximize", "restore"):
+        cmd = {"minimize": _SHOW_MINIMIZE, "maximize": _SHOW_MAXIMIZE, "restore": _SHOW_RESTORE}[action]
+        user32.ShowWindow(hwnd, cmd)
+        audit("window_action", action)
+    elif action in ("move", "resize"):
+        if x is None or y is None or width is None or height is None:
+            raise ValueError("move/resize require x, y, width and height")
+        ok = user32.MoveWindow(hwnd, int(x), int(y), int(width), int(height), True)
+        if not ok:
+            raise OSError("MoveWindow failed")
+        audit("window_action", f"{action} {x},{y} {width}x{height}")
+    else:
+        raise ValueError(f"unknown window action: {action!r} (minimize|maximize|restore|move|resize)")
+    time.sleep(0.05)
+    return foreground_window()
+
+
+# ---------------------------------------------------------------------------
+# Power (lock / sleep / shutdown — real, gated, audited)
+# ---------------------------------------------------------------------------
+
+
+def power_action(action: str) -> str:
+    """lock | sleep | shutdown | cancel_shutdown — real OS power actions."""
+    _require_access()  # cross-platform gate; the actions themselves are Windows-first
+    action = (action or "").strip().lower()
+    if action == "lock":
+        if _is_windows():
+            subprocess.Popen(
+                ["rundll32.exe", "user32.dll,LockWorkStation"],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        elif sys.platform == "darwin":
+            subprocess.Popen(["pmset", "displaysleepnow"])
+        else:
+            subprocess.Popen(["loginctl", "lock-session"])
+        audit("power_lock", "")
+        return "locked"
+    if action == "sleep":
+        if _is_windows():
+            # powrprof SetSuspendState(hibernate=0, forceCritical=1, disableWake=0)
+            res = ctypes.windll.powrprof.SetSuspendState(0, 1, 0)
+            if not res:
+                raise OSError("SetSuspendState returned 0 (sleep refused)")
+        elif sys.platform == "darwin":
+            subprocess.Popen(["pmset", "sleepnow"])
+        else:
+            subprocess.Popen(["systemctl", "suspend"])
+        audit("power_sleep", "")
+        return "sleeping"
+    if action == "shutdown":
+        if _is_windows():
+            # 10s grace so the user can abort with `shutdown /a` from the UI.
+            subprocess.Popen(["shutdown", "/s", "/t", "10"])
+        else:
+            subprocess.Popen(["shutdown", "-h", "now"])
+        audit("power_shutdown", "scheduled")
+        return "shutdown scheduled"
+    if action == "cancel_shutdown":
+        if _is_windows():
+            subprocess.run(["shutdown", "/a"], capture_output=True, timeout=10)
+        audit("power_cancel_shutdown", "")
+        return "cancelled"
+    raise ValueError(f"unknown power action: {action!r} (lock|sleep|shutdown|cancel_shutdown)")
+
+
+# ---------------------------------------------------------------------------
 # Audit log
 # ---------------------------------------------------------------------------
 
@@ -133,6 +256,19 @@ def audit_tail(limit: int = 100) -> list[dict[str, Any]]:
         return out
     except OSError:
         return []
+
+
+def audit_clear() -> int:
+    """Delete all audit history (the clear itself is audited). Returns entries removed."""
+    removed = len(audit_tail(10_000_000))
+    try:
+        p = _audit_path()
+        if p.exists():
+            p.unlink()
+    except OSError:
+        pass
+    audit("audit_cleared", f"removed {removed} entries")
+    return removed
 
 
 # ---------------------------------------------------------------------------
@@ -380,8 +516,144 @@ def launch(target: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Volume / media keys (real hardware key events — VK_VOLUME_*, VK_MEDIA_*)
+# ---------------------------------------------------------------------------
+
+_VK_VOLUME_MUTE = 0xAD
+_VK_VOLUME_DOWN = 0xAE
+_VK_VOLUME_UP = 0xAF
+_VK_MEDIA_NEXT_TRACK = 0xB0
+_VK_MEDIA_PREV_TRACK = 0xB1
+_VK_MEDIA_STOP = 0xB2
+_VK_MEDIA_PLAY_PAUSE = 0xB3
+
+_MEDIA_ACTIONS = {
+    "play_pause": _VK_MEDIA_PLAY_PAUSE,
+    "next": _VK_MEDIA_NEXT_TRACK,
+    "prev": _VK_MEDIA_PREV_TRACK,
+    "stop": _VK_MEDIA_STOP,
+    "volume_up": _VK_VOLUME_UP,
+    "volume_down": _VK_VOLUME_DOWN,
+    "mute": _VK_VOLUME_MUTE,
+}
+
+
+def _press_vk(vk: int, times: int = 1) -> None:
+    """Press a virtual key *times* times via keybd_event (real key events)."""
+    _require_enabled()
+    user32 = ctypes.windll.user32
+    for _ in range(max(1, int(times))):
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, 1, 0)  # KEYEVENTF_KEYUP
+        time.sleep(0.02)
+
+
+def media_action(action: str) -> None:
+    """Send a real media/volume key event (play_pause, next, prev, stop, volume_*)."""
+    key = (action or "").strip().lower()
+    vk = _MEDIA_ACTIONS.get(key)
+    if vk is None:
+        raise ValueError(
+            f"unknown media action: {action!r} (known: {', '.join(sorted(_MEDIA_ACTIONS))})"
+        )
+    _press_vk(vk)
+    audit("media_action", key)
+
+
+def volume_steps(action: str, steps: int = 1) -> None:
+    """Volume up/down/mute via the real hardware volume key events."""
+    key = (action or "").strip().lower()
+    if key == "up":
+        _press_vk(_VK_VOLUME_UP, steps)
+        audit("volume_up", f"x{steps}")
+    elif key == "down":
+        _press_vk(_VK_VOLUME_DOWN, steps)
+        audit("volume_down", f"x{steps}")
+    elif key == "mute":
+        _press_vk(_VK_VOLUME_MUTE)
+        audit("volume_mute", "")
+    else:
+        raise ValueError(f"unknown volume action: {action!r} (up|down|mute)")
+
+
+# Absolute volume via the classic WinMM API (waveOutGet/SetVolume) — pure
+# ctypes, no COM and no subprocess. On Windows 10 waveOut proxies to the
+# master audio endpoint, so this IS the real system volume. (The Core Audio
+# COM route needs the MMDeviceEnumerator CLSID registered; some stripped
+# installations lack it — waveOut always works.)
+_winmm = ctypes.windll.winmm if _is_windows() else None
+
+
+def _wave_out_packed(level: float) -> int:
+    """0.0-1.0 -> the DWORD waveOutSetVolume wants (left|right, 0-65535)."""
+    v = max(0, min(65535, int(round(level * 65535))))
+    return (v << 16) | v
+
+
+def volume_get() -> float | None:
+    """Current master volume 0.0-1.0 (real waveOut reading), or None."""
+    _require_enabled()
+    if not _is_windows():
+        return None
+    try:
+        out = ctypes.c_uint(0)
+        rc = _winmm.waveOutGetVolume(None, ctypes.byref(out))
+        if rc != 0:
+            return None
+        left = out.value & 0xFFFF
+        right = (out.value >> 16) & 0xFFFF
+        return round(max(left, right) / 65535.0, 4)
+    except Exception:
+        return None
+
+
+def volume_set(level: float) -> float:
+    """Set the master volume 0.0-1.0 (real waveOut call). Returns it."""
+    _require_enabled()
+    if not _is_windows():
+        return max(0.0, min(1.0, float(level)))
+    level = max(0.0, min(1.0, float(level)))
+    _winmm.waveOutSetVolume(None, _wave_out_packed(level))
+    audit("volume_set", f"{level:.2f}")
+    return level
+
+
+# ---------------------------------------------------------------------------
 # Info
 # ---------------------------------------------------------------------------
+
+
+def _vitals() -> dict[str, Any]:
+    """Real device vitals via psutil — CPU/RAM/disk/uptime/battery/OS."""
+    out: dict[str, Any] = {}
+    try:
+        import platform
+
+        import psutil
+
+        out["cpu_percent"] = psutil.cpu_percent(interval=0.15)
+        vm = psutil.virtual_memory()
+        out["ram"] = {"used": vm.used, "total": vm.total, "percent": vm.percent}
+        if _is_windows():
+            drive = (os.environ.get("SystemDrive") or "C:") + "\\"
+        else:
+            drive = "/"
+        try:
+            du = psutil.disk_usage(drive)
+            out["disk"] = {"used": du.used, "total": du.total, "percent": du.percent, "drive": drive}
+        except OSError:
+            pass
+        out["uptime_s"] = max(0.0, time.time() - psutil.boot_time())
+        try:
+            b = psutil.sensors_battery()
+            out["battery"] = {"percent": b.percent, "plugged_in": b.power_plugged} if b else None
+        except Exception:
+            out["battery"] = None
+        out["os"] = platform.platform()
+        out["hostname"] = platform.node()
+    except Exception:
+        pass  # vitals are best-effort; the page still works without them
+    return out
 
 
 def info() -> dict[str, Any]:
@@ -391,11 +663,24 @@ def info() -> dict[str, Any]:
         cx, cy = cursor_pos()
     except Exception:
         cx = cy = 0
-    return {
+    out: dict[str, Any] = {
         "platform": sys.platform,
         "supported": _is_windows(),
         "access_enabled": bool(cfg.system.access_enabled),
         "screen": m,
         "cursor": {"x": cx, "y": cy},
         "audit_entries": len(audit_tail(5000)),
+        "vitals": _vitals(),
     }
+    # Foreground window title + master volume are privacy-sensitive: only
+    # exposed while system access is enabled (the user's explicit opt-in).
+    if cfg.system.access_enabled and _is_windows():
+        try:
+            out["foreground_window"] = foreground_window()
+        except Exception:
+            out["foreground_window"] = None
+        try:
+            out["volume"] = volume_get()
+        except Exception:
+            out["volume"] = None
+    return out
