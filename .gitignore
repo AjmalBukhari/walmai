@@ -13,24 +13,53 @@ node_modules/
 npm-debug.log*
 *.tsbuildinfo
 *.local
+coverage/
+.nyc_output/
 
-# Android (Capacitor)
-android/.gradle/
-android/app/build/
-android/build/
-android/.cxx/
-android/captures/
-android/local.properties
-android/app/build.gradle.kt.bak
+# Secrets / credentials — NEVER commit these (keys live in ~/.walmai and
+# ~/.gradle/gradle.properties, outside the repo, by design).
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+secrets.json
+credentials.json
+update-status.json
+update-request.json
+
+# Release artifacts (APKs ship from ~/.walmai/releases, never from the repo)
+*.apk
+*.aab
+releases/
+
+# Android (Capacitor) — level-independent so app/android and frontend/android
+# are both covered even without their nested .gitignore files
+.gradle/
+local.properties
+.cxx/
+captures/
+app/android/app/build.gradle.kt.bak
+frontend/android/app/build.gradle.kt.bak
+
+# Rust (Tauri) build output
+target/
 
 # WalmAI runtime state
 *.log
+*.tmp
 server.pid
 server.json
+.walmai/
 
 # OS
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # Local planning artifacts (keep specs/ tracked, drafts not)
 *.draft.md
