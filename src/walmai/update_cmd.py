@@ -17,6 +17,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -90,16 +91,20 @@ def write_status(info: dict) -> None:
 
 
 def record_check(info: dict) -> dict:
-    """Merge a fresh check result into the stored status and persist it.
+    """Store a fresh check result and return it.
 
-    A successful check clears any stale ``error`` from a previous failed one,
-    so the UI never shows an old failure next to a good result.
+    A check result is a COMPLETE snapshot: only ``last_action`` (the apply
+    worker's history, written separately) survives from the previous status.
+    Stale keys — an old ``assets`` list, an ``error`` from a previous failed
+    check — are dropped, so the UI never shows leftovers next to fresh
+    results.
     """
     import time as _time
 
-    merged = {**read_status(), **info, "checked_at": _time.time()}
-    if info.get("ok"):
-        merged.pop("error", None)
+    previous = read_status()
+    merged = {k: previous[k] for k in ("last_action",) if k in previous}
+    merged.update(info)
+    merged["checked_at"] = _time.time()
     write_status(merged)
     return merged
 
@@ -283,7 +288,15 @@ def finalize_update(
     """Re-sync dependencies and prove the swapped tree imports at the new version."""
     if run_uv_sync:
         try:
-            r = subprocess.run(["uv", "sync"], cwd=str(install_root), capture_output=True, text=True, timeout=timeout)
+            # --all-extras --all-groups, deliberately: a bare `uv sync` would
+            # PRUNE the optional extras (wakeword, dev, voice-cloud) and the
+            # `native` dependency group (openjarvis-rust — the native memory
+            # extension) that the running app needs. Sync the full project
+            # surface so an update never strips a working feature.
+            r = subprocess.run(
+                ["uv", "sync", "--all-extras", "--all-groups"],
+                cwd=str(install_root), capture_output=True, text=True, timeout=timeout,
+            )
             if r.returncode != 0:
                 return {"ok": False, "error": f"uv sync failed: {(r.stderr or r.stdout)[-400:]}"}
         except FileNotFoundError:
@@ -334,7 +347,32 @@ def perform_update(
 
     Used by the CLI and by the desktop worker thread. Never touches the live
     process: the shell restarts its services afterwards.
+
+    Frozen (installed) builds are different: the app ships as a compiled
+    bundle with no source tree to swap over, so an update arrives as a NEW
+    INSTALLER. The check still runs — Settings can then honestly point at the
+    newer release — but apply refuses instead of scattering source files into
+    the install directory.
     """
+    if getattr(sys, "frozen", False):
+        from walmai import config as wconfig
+
+        cfg = wconfig.load_config()
+        repo = resolve_repo(install_root, cfg.update.repo)
+        info = check_update(repo, current)
+        if info.get("available"):
+            # **info first: our ok/stage/error must WIN over info's keys.
+            return {
+                **info,
+                "ok": False,
+                "stage": "installer-only",
+                "error": (
+                    "Installed builds update with a new installer — download "
+                    f"the latest release ({info.get('latest')}) and run it."
+                ),
+            }
+        return {"ok": bool(info.get("ok")), "stage": "noop", **info}
+
     root = Path(install_root or INSTALL_ROOT)
     say = log or (lambda msg: None)
     from walmai import config as wconfig

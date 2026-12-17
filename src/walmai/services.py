@@ -21,6 +21,34 @@ FRONTEND = ROOT / "frontend"
 NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
+#: True inside a PyInstaller-frozen build (the installed .exe). The frozen app
+#: re-launches *itself* with ``--walmai-serve`` to run the API server, and the
+#: server serves the built UI directly — there is no Node/Vite to spawn.
+FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def server_command(port: int) -> list[str]:
+    """Command that starts the WalmAI API server (frozen-aware).
+
+    Source checkout: ``python -m walmai serve``. Frozen exe: re-launch the
+    exe itself with ``--walmai-serve`` (a frozen interpreter cannot run -m).
+    """
+    if FROZEN:
+        return [sys.executable, "--walmai-serve", "--port", str(port)]
+    return [sys.executable, "-m", "walmai", "serve", "--port", str(port)]
+
+
+def desktop_command() -> list[str]:
+    """Command that starts the desktop shell (frozen-aware).
+
+    Source checkout: the venv's console-less pythonw + module. Frozen exe:
+    the exe itself (it owns the window, tray and orb — no pythonw exists in
+    an installed build).
+    """
+    if FROZEN:
+        return [sys.executable]
+    return [str(ROOT / ".venv" / "Scripts" / "pythonw.exe"), "-m", "walmai.desktop"]
+
 CHILDREN: list[subprocess.Popen] = []
 
 
@@ -96,7 +124,7 @@ def ensure_services(verbose: bool = False) -> tuple[int, int]:
             api_port = _find_free_port(api_port)
         CHILDREN.append(
             subprocess.Popen(
-                [sys.executable, "-m", "walmai", "serve", "--port", str(api_port)],
+                server_command(api_port),
                 cwd=str(ROOT),
                 stdout=out,
                 stderr=out,
@@ -112,6 +140,11 @@ def ensure_services(verbose: bool = False) -> tuple[int, int]:
             time.sleep(1)
 
     # ---- HUD frontend ----------------------------------------------------
+    # Frozen build: the API server already serves the built UI (serve_cmd
+    # mounts frontend/dist), so there is no Vite process to start — the HUD
+    # *is* the API port. Source checkout: run the Vite dev server as before.
+    if FROZEN:
+        return api_port, api_port
     hud_port = cfg.server.hud_port
     if not _port_open(hud_port):
         CHILDREN.append(
@@ -220,11 +253,12 @@ def set_autostart(on: bool) -> None:
         return
     import winreg
 
-    exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    # Frozen-aware: an installed build autostarts its own exe, a source
+    # checkout the venv's pythonw. Quoted so spaces in paths survive.
+    quoted = " ".join(f'"{part}"' for part in desktop_command())
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         if on:
-            winreg.SetValueEx(k, "WalmAI", 0, winreg.REG_SZ,
-                              f'"{exe}" -m walmai.desktop')
+            winreg.SetValueEx(k, "WalmAI", 0, winreg.REG_SZ, quoted)
         else:
             try:
                 winreg.DeleteValue(k, "WalmAI")

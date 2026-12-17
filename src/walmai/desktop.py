@@ -425,10 +425,20 @@ def main(argv: list[str] | None = None) -> None:
         from walmai.desktop_icon import make_tray_icon
 
         icon_img = make_tray_icon(64, "#e0763a", name[:1] or "W")
+        # The two CLI-backed helpers (name, voice) need the ``walmai`` console
+        # script — source checkouts only. A frozen build has no CLI; both are
+        # fully available in Settings, so the frozen tray simply omits them.
+        cli_items = (
+            [
+                pystray.MenuItem("Change AI name…", rename_ai),
+                pystray.MenuItem("Voice mode", voice_mode),
+            ]
+            if not services.FROZEN
+            else []
+        )
         menu = pystray.Menu(
             pystray.MenuItem(f"Open {name}", open_app, default=True),
-            pystray.MenuItem("Change AI name…", rename_ai),
-            pystray.MenuItem("Voice mode", voice_mode),
+            *cli_items,
             pystray.MenuItem(
                 "Wake-word listening",
                 toggle_wake_word,

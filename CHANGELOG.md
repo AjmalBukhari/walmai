@@ -3,6 +3,44 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.15.0] — 2026-12-17
+
+### Added
+- **Windows desktop .exe + installer** (`packaging/`): a PyInstaller **onedir**
+  bundle (Python runtime + OpenJarvis brain + voice/vision engines + the
+  built React UI — no Node/Vite needed) wrapped by an Inno Setup installer.
+  One command builds it: `scripts/build-desktop-exe.ps1` →
+  `~\.walmai\releases\WalmAI-Setup-<ver>.exe` (or a portable .zip when Inno
+  Setup is absent). Install on any Windows 10/11 PC (WebView2 runtime
+  required; the installer warns if missing). User data in `~\.walmai` is
+  untouched by install/uninstall.
+- **Production UI serving**: the API server serves the built `frontend/dist`
+  itself (`serve_cmd.mount_frontend`, mounted last so every API route wins) —
+  the frozen build has no dev-server dependency, and window + API share one
+  origin so the frontend's same-origin base just works.
+- **Frozen-mode dispatch** (`frozen_main.py`): `WalmAI.exe` = desktop shell,
+  `--walmai-serve` = API server, `--walmai-mcp` = stdio MCP server. Models
+  (whisper STT, wake-word, vision) are not bundled — they download on first
+  use.
+- **Frozen-aware supervision**: server/desktop/autostart commands point at
+  the installed exe (a frozen interpreter cannot run `-m`); MCP host
+  registration emits `WalmAI.exe --walmai-mcp`; the tray omits the two
+  CLI-only helpers in installed builds (Settings covers both).
+
+### Fixed
+- **Updater in installed builds**: the code-swap update makes no sense for a
+  compiled bundle — apply now honestly reports "download the new installer"
+  (stage `installer-only`) instead of writing source files into the install
+  directory, while the version check keeps running.
+- **Post-update dependency sync**: `uv sync` after an update now runs with
+  `--all-extras --all-groups` — a bare `uv sync` pruned the wakeword/dev
+  extras and the `native` group (openjarvis-rust, the native memory
+  extension), silently breaking features after every update.
+
+### Tests
+- pytest +20 (desktop-exe packaging, frozen updater guard, frozen commands,
+  uv-sync surface); suite 278.
+
 ## [0.14.2] — 2026-12-17
 
 ### Fixed

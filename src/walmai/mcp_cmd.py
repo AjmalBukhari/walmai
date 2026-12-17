@@ -568,6 +568,10 @@ def serve_stdio() -> None:
 def _command() -> list[str]:
     """The resolved command a host should spawn: absolute, space-safe."""
     exe = sys.executable
+    if getattr(sys, "frozen", False):
+        # Frozen build: the exe itself runs the stdio server (no console
+        # script, no -m module search path exists in an installed build).
+        return [exe, "--walmai-mcp"]
     # Prefer the console script when running under pythonw (no stdout pipe).
     try:
         scripts = os.path.join(os.path.dirname(os.path.dirname(exe)), "Scripts")

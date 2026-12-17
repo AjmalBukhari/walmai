@@ -347,6 +347,12 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     if engine is None:
         start_engine_watchdog(app, wcfg_inference, oj_config, lambda msg: console.print(f"[green]{msg}[/green]"))
 
+    # Serve the built HUD from this same server (production / frozen build):
+    # the desktop window then points at the API port and there is no Vite
+    # process to bundle. No-op in a source checkout without frontend/dist.
+    if mount_frontend(app):
+        console.print("[dim]Serving built HUD from this server (no Vite needed).[/dim]")
+
     # CORS is configured above via create_app(cors_origins=...) — scoped, not
     # wildcard. No extra middleware here (duplicate ACAO headers would break
     # browser clients).

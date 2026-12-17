@@ -393,6 +393,31 @@ def test_finalize_uv_sync_failure(monkeypatch, tmp_path):
     assert "uv sync failed" in res["error"]
 
 
+def test_finalize_uv_sync_keeps_extras_and_groups(monkeypatch, tmp_path):
+    """A bare `uv sync` prunes the wakeword/dev extras and the native group
+    (openjarvis-rust) — the update sync must request the full project."""
+    from walmai import update_cmd
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append(list(cmd))
+
+        class R:
+            returncode = 0
+            stdout = "0.15.0\n"
+            stderr = ""
+
+        return R()
+
+    monkeypatch.setattr(update_cmd.subprocess, "run", fake_run)
+    res = update_cmd.finalize_update(tmp_path, "0.15.0", run_uv_sync=True)
+    assert res["ok"] is True
+    uv_cmds = [c for c in seen_cmds if c and c[0] == "uv"]
+    assert uv_cmds, "uv sync was not run"
+    assert "--all-extras" in uv_cmds[0] and "--all-groups" in uv_cmds[0]
+
+
 # ------------------------------------------------------------- perform_update
 
 def test_perform_update_end_to_end(monkeypatch, tmp_path, fake_httpx):
@@ -489,6 +514,72 @@ def test_perform_update_noop_when_current(monkeypatch, tmp_path, fake_httpx):
     assert res["ok"] and res["stage"] == "noop"
 
 
+# ------------------------------------------------------------ frozen (exe) mode
+
+def test_perform_update_frozen_refuses_source_swap(monkeypatch, tmp_path, fake_httpx):
+    """A frozen build has no source tree to swap: apply must point at the
+    installer instead of writing files into the install directory."""
+    from walmai import config as wconfig
+    from walmai import update_cmd
+
+    cfg = wconfig.load_config()
+    cfg.update.repo = "me/walmai"
+    wconfig.save_config(cfg)
+    fake_httpx.routes["/releases/latest"] = _FakeResponse(
+        200,
+        {
+            "tag_name": "v9.9.9",
+            "assets": [{"browser_download_url": "https://x/WalmAI-Setup-9.9.9.exe"}],
+        },
+    )
+    monkeypatch.setattr(update_cmd.sys, "frozen", True, raising=False)
+
+    res = update_cmd.perform_update(install_root=tmp_path / "install", current="0.14.2")
+    assert res["ok"] is False
+    assert res["stage"] == "installer-only"
+    assert res["latest"] == "v9.9.9"
+    assert "installer" in res["error"]
+    # Only the version check ran — no download, no extraction, no file writes.
+    assert [m for m, _ in fake_httpx.calls] == ["GET"]
+
+
+def test_perform_update_frozen_noop_when_current(monkeypatch, tmp_path, fake_httpx):
+    from walmai import config as wconfig
+    from walmai import update_cmd
+
+    cfg = wconfig.load_config()
+    cfg.update.repo = "me/walmai"
+    wconfig.save_config(cfg)
+    fake_httpx.routes["/releases/latest"] = _FakeResponse(200, {"tag_name": "v0.14.2", "assets": []})
+    monkeypatch.setattr(update_cmd.sys, "frozen", True, raising=False)
+
+    res = update_cmd.perform_update(install_root=tmp_path / "install", current="0.14.2")
+    assert res["ok"] and res["stage"] == "noop"
+
+
+def test_record_check_drops_stale_keys(tmp_path, monkeypatch):
+    """A check result is a complete snapshot: old assets/errors must not
+    linger next to fresh results; only last_action (worker history) stays."""
+    from walmai import update_cmd
+
+    monkeypatch.setattr(update_cmd, "status_path", lambda: tmp_path / "update-status.json")
+
+    update_cmd.write_status(
+        {"ok": False, "repo": "old/repo", "error": "stale failure",
+         "assets": ["https://old/asset"], "last_action": {"action": "apply", "ok": True}}
+    )
+    merged = update_cmd.record_check(
+        {"ok": True, "repo": "new/repo", "latest": "v1.0.0", "available": False, "source": "tags"}
+    )
+    assert merged["repo"] == "new/repo"
+    assert "error" not in merged          # stale error gone
+    assert "assets" not in merged         # stale assets gone
+    assert merged["last_action"] == {"action": "apply", "ok": True}  # history kept
+    assert "checked_at" in merged
+    # and the stored file matches what we returned
+    assert update_cmd.read_status() == merged
+
+
 # ---------------------------------------------------------------------- routes
 
 def _update_client():
@@ -545,16 +636,19 @@ def test_route_check_writes_status(fake_httpx):
     cfg = wconfig.load_config()
     cfg.update.repo = "me/walmai"
     wconfig.save_config(cfg)
-    fake_httpx.routes["/releases/latest"] = _FakeResponse(200, {"tag_name": "v0.15.0", "assets": []})
+    # v99: newer than ANY installed version — the assertion must not rot
+    # when the project version is bumped (the check compares against the
+    # live __version__).
+    fake_httpx.routes["/releases/latest"] = _FakeResponse(200, {"tag_name": "v99.0.0", "assets": []})
 
     client = _update_client()
     data = client.post("/v1/walmai/update/check").json()
-    assert data["available"] is True and data["latest"] == "v0.15.0"
+    assert data["available"] is True and data["latest"] == "v99.0.0"
 
     from walmai import update_cmd
 
     stored = update_cmd.read_status()
-    assert stored.get("latest") == "v0.15.0"
+    assert stored.get("latest") == "v99.0.0"
 
 
 def test_route_apply_queues_request():
