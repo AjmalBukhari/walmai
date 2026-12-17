@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 
 import numpy as np
 
@@ -242,12 +243,15 @@ class OrbWidget:
         # Theme-driven state colours: start from the configured orb colour so
         # the overlay follows the user's accent scheme from the first frame.
         self._colors: dict[str, tuple[int, int, int]] = dict(COLORS)
+        self._click_through = False
         try:
             from walmai.config import load_config
 
-            base = parse_hex_rgb(load_config().desktop.orb_color)
+            cfg = load_config()
+            base = parse_hex_rgb(cfg.desktop.orb_color)
             if base is not None:
                 self._colors = theme_colors(base)
+            self._click_through = bool(cfg.desktop.orb_click_through)
         except Exception:
             pass
         try:
@@ -257,6 +261,7 @@ class OrbWidget:
         except Exception:
             self.SIZE = size
         self.state = "idle"
+        self._last_esc = 0.0
         self.pil: dict[str, list] = {}
         self._press = None
         self._frame_idx = 0
@@ -352,6 +357,53 @@ class OrbWidget:
         if self.on_hide:
             self.on_hide()
 
+    def _on_esc(self) -> None:
+        """Esc hides the orb; double-Esc (within 600ms) is the kill switch:
+        a running conversation session is stopped too (DeskDive's port)."""
+        self._hide()
+        now = time.time()
+        if now - self._last_esc < 0.6:
+            self._last_esc = 0.0
+            try:
+                from walmai import conversation
+
+                if conversation.status().get("running"):
+                    # stop() joins the loop thread - keep the Tk thread free.
+                    threading.Thread(target=conversation.stop, daemon=True, name="esc-kill").start()
+            except Exception:
+                pass
+        else:
+            self._last_esc = now
+
+    def _toggle_click_through(self) -> None:
+        """DeskDive HUD exclusion: mouse clicks pass through the orb to the desktop."""
+        try:
+            from walmai.config import load_config, save_config
+
+            cfg = load_config()
+            cfg.desktop.orb_click_through = not cfg.desktop.orb_click_through
+            save_config(cfg)
+            self._apply_click_through(cfg.desktop.orb_click_through)
+        except Exception:
+            pass
+
+    def _apply_click_through(self, on: bool) -> None:
+        """WS_EX_TRANSPARENT on/off — the robust Windows way (tkinter alpha
+        only fakes visuals; this makes the whole orb mouse-transparent)."""
+        try:
+            import ctypes
+
+            hwnd = int(self.win.frame(), 16)
+            user32 = ctypes.windll.user32
+            GWL_EXSTYLE = -20
+            WS_EX_TRANSPARENT = 0x20
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            style = (style | WS_EX_TRANSPARENT) if on else (style & ~WS_EX_TRANSPARENT)
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+            self._click_through = bool(on)
+        except Exception:
+            pass
+
     def _down(self, e) -> None:
         self._press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
 
@@ -420,6 +472,15 @@ class OrbWidget:
         self._colors = theme_colors(base)
         self._post(lambda: self._apply_theme())
 
+    def set_click_through(self, on: bool) -> None:
+        """Thread-safe click-through toggle (tray menu; DeskDive HUD exclusion)."""
+        self._click_through = bool(on)
+        try:
+            if self.win is not None:
+                self._post(lambda: self._apply_click_through(bool(on)))
+        except Exception:
+            pass
+
     def _apply_theme(self) -> None:
         try:
             self.canvas.itemconfig(
@@ -481,6 +542,10 @@ class OrbWidget:
 
         menu = tk.Menu(self.win, tearoff=0)
         menu.add_command(label=f"Open {self.label}", command=self._open)
+        menu.add_command(
+            label=f"{'✓ ' if self._click_through else ''}Click-through (clicks pass through orb)",
+            command=self._toggle_click_through,
+        )
         menu.add_command(label="Hide orb", command=self._hide)
         for ev, fn in (
             ("<ButtonPress-1>", self._down),
@@ -489,7 +554,10 @@ class OrbWidget:
             ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
         ):
             self.canvas.bind(ev, fn)
-        self.root.bind("<Escape>", lambda e: self._hide())
+        self.root.bind("<Escape>", lambda e: self._on_esc())
+
+        # DeskDive HUD port: persisted click-through applies from the first frame.
+        self._apply_click_through(self._click_through)
 
         self._built.set()
         self.canvas.after(60, self._tick)

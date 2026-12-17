@@ -317,6 +317,26 @@ def main(argv: list[str] | None = None) -> None:
         else:
             conversation_mod.start()
 
+    def toggle_click_through() -> None:
+        """Tray toggle: mouse clicks pass through the orb to the desktop (DeskDive HUD exclusion)."""
+        try:
+            from walmai.config import load_config, save_config
+
+            cfg = load_config()
+            cfg.desktop.orb_click_through = not cfg.desktop.orb_click_through
+            save_config(cfg)
+            orb.set_click_through(cfg.desktop.orb_click_through)
+        except Exception:
+            pass
+
+    def _orb_click_through_on() -> bool:
+        try:
+            from walmai.config import load_config
+
+            return bool(load_config().desktop.orb_click_through)
+        except Exception:
+            return False
+
     def quit_app() -> None:
         stop_event.set()
         orb.stop()
@@ -352,6 +372,11 @@ def main(argv: list[str] | None = None) -> None:
                 "Conversation mode",
                 toggle_conversation,
                 checked=lambda item: conversation_mod.status().get("running", False),
+            ),
+            pystray.MenuItem(
+                "Orb click-through",
+                toggle_click_through,
+                checked=lambda item: _orb_click_through_on(),
             ),
             pystray.MenuItem(
                 "Start with Windows",

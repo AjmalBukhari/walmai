@@ -34,8 +34,21 @@ _state: dict[str, Any] = {
     "max_minutes": 0.0,
     "error": "",
     "stopped_reason": "",
+    "screen": False,
 }
 _turns: deque[dict[str, Any]] = deque(maxlen=MAX_TURNS_KEPT)
+
+# DeskDive ports -----------------------------------------------------------
+# Physical takeover: a real mouse click or keypress while the AI is thinking
+# or speaking pauses it (the answer stays unsaid; the loop returns to
+# listening). Voice barge-in: the user's voice during playback interrupts TTS.
+_takeover = threading.Event()
+_phase = "listening"  # listening | thinking | speaking
+
+
+def _set_phase(phase: str) -> None:
+    global _phase
+    _phase = phase
 
 # Saying any of these ends the conversation (checked against the whole
 # utterance, case-insensitive; an AI-name prefix is optional).
@@ -65,13 +78,27 @@ def _record(user: str, reply: str) -> None:
         _turns.append({"ts": time.time(), "user": user, "reply": reply})
 
 
-def start(max_minutes: float = 10.0) -> dict[str, Any]:
-    """Start the conversation loop (idempotent). 0 = no time limit."""
+def start(max_minutes: float = 10.0, screen: bool | None = None) -> dict[str, Any]:
+    """Start the conversation loop (idempotent). 0 = no time limit.
+
+    ``screen`` (default: the ``desktop.conversation_screen`` config) makes
+    every turn screen-aware: the foreground window, cursor position and a
+    fresh screenshot path are appended to the query — DeskDive's voice+screen
+    live session in text form, no vision model required.
+    """
+    if screen is None:
+        try:
+            from walmai import config as wconfig
+
+            screen = bool(wconfig.load_config().desktop.conversation_screen)
+        except Exception:
+            screen = False
     global _thread
     with _lock:
         if _state["running"]:
             return status()
         _stop.clear()
+        _takeover.clear()
         _state.update(
             {
                 "running": True,
@@ -81,6 +108,7 @@ def start(max_minutes: float = 10.0) -> dict[str, Any]:
                 "max_minutes": float(max_minutes or 0),
                 "error": "",
                 "stopped_reason": "",
+                "screen": bool(screen),
             }
         )
         _turns.clear()
@@ -108,7 +136,83 @@ def status() -> dict[str, Any]:
         st = dict(_state)
         recent = list(_turns)[-10:]
     st["recent"] = recent
+    st["phase"] = _phase
     return st
+
+
+# ---------------------------------------------------------------------------
+# DeskDive ports: physical takeover listener + voice barge-in + screen context
+# ---------------------------------------------------------------------------
+
+
+def _start_takeover_listener() -> list[Any] | None:
+    """pynput listeners: a physical click/key during a reply pauses the AI."""
+    try:
+        from pynput import keyboard, mouse
+
+        def _take(_what: Any) -> None:
+            if _phase in ("thinking", "speaking"):
+                _takeover.set()
+                if _phase == "speaking":
+                    from walmai import voice
+
+                    try:
+                        voice.interrupt()
+                    except Exception:
+                        pass
+
+        m = mouse.Listener(on_click=lambda x, y, b, p: _take("click"))
+        k = keyboard.Listener(on_press=lambda key: _take("key"))
+        m.daemon = True
+        k.daemon = True
+        m.start()
+        k.start()
+        return [m, k]
+    except Exception:
+        return None  # no pynput (headless): takeover silently degrades
+
+
+def _stop_takeover_listener(listeners: list[Any] | None) -> None:
+    for lst in listeners or []:
+        try:
+            lst.stop()
+        except Exception:
+            pass
+
+
+def _barge_listener(speak_done: threading.Event) -> None:
+    """Interrupt TTS the moment the user's voice is heard during playback."""
+    from walmai import voice
+
+    try:
+        voice.record_until_silence(
+            max_seconds=300.0, on_speech=voice.interrupt, stop_event=speak_done
+        )
+    except Exception:
+        pass  # no mic / stream conflict: barge-in silently degrades
+
+
+def _screen_context() -> str:
+    """Live screen context for this turn: foreground window, cursor, screenshot."""
+    from walmai import system_access
+
+    parts: list[str] = []
+    try:
+        fw = system_access.foreground_window() or {}
+        title = (fw.get("title") or "").strip()
+        parts.append(f"foreground window: {title}" if title else "foreground window: (none focused)")
+    except Exception:
+        pass
+    try:
+        cx, cy = system_access.cursor_pos()
+        parts.append(f"cursor at ({cx}, {cy})")
+    except Exception:
+        pass
+    try:
+        parts.append(f"screenshot saved to {system_access.screenshot()}")
+    except Exception:
+        pass
+    return " | ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -121,63 +225,92 @@ def _run(max_minutes: float) -> None:
 
     errors = 0
     backoff = 0.5
-    while not _stop.is_set():
-        if max_minutes > 0 and (time.time() - _state["started_at"]) > max_minutes * 60:
-            _set(running=False, stopped_reason="time limit reached")
-            break
-        try:
-            orb_state.set_state("hearing")
-            text = voice.listen_once()
-        except Exception as exc:  # noqa: BLE001 — mic failure must be honest, not fatal
-            errors += 1
-            _set(error=f"{type(exc).__name__}: {exc}")
-            orb_state.set_state("idle")
-            if errors >= _MAX_CONSECUTIVE_ERRORS:
-                _set(running=False, stopped_reason=f"microphone failed {errors}x: {exc}")
+    listeners = _start_takeover_listener()
+    try:
+        while not _stop.is_set():
+            if max_minutes > 0 and (time.time() - _state["started_at"]) > max_minutes * 60:
+                _set(running=False, stopped_reason="time limit reached")
                 break
-            time.sleep(backoff)
-            backoff = min(backoff * 2, 15.0)
-            continue
-        errors = 0
-        backoff = 0.5
-        if _stop.is_set():
-            break
-        text = (text or "").strip()
-        if not text:
-            continue  # silence — keep listening
-
-        with _lock:
-            _state["turns"] = int(_state["turns"]) + 1
-            _state["last_turn_at"] = time.time()
-            _state["error"] = ""
-        _record(text, "")
-
-        if is_stop_phrase(text):
-            _record(text, "(conversation ended)")
-            _set(running=False, stopped_reason="stop phrase heard")
-            break
-
-        orb_state.set_state("thinking")
-        reply = ""
-        try:
-            from walmai import automation
-
-            if automation.bridge.ready:
-                reply = automation.bridge.ask(text) or ""
-        except Exception as exc:  # noqa: BLE001 — engine failure is a turn, not a crash
-            reply = ""
-            _set(error=f"engine: {type(exc).__name__}: {exc}")
-        if reply:
-            with _lock:
-                # fill the reply into the turn we just recorded
-                if _turns:
-                    _turns[-1]["reply"] = reply
-            orb_state.set_state("speaking")
+            _set_phase("listening")
+            _takeover.clear()
             try:
-                voice.speak(reply, blocking=True)
-            except Exception as exc:  # noqa: BLE001 — playback failure: turn still counts
-                _set(error=f"playback: {type(exc).__name__}: {exc}")
-        orb_state.set_state("idle")
+                orb_state.set_state("hearing")
+                text = voice.listen_once()
+            except Exception as exc:  # noqa: BLE001 — mic failure must be honest, not fatal
+                errors += 1
+                _set(error=f"{type(exc).__name__}: {exc}")
+                orb_state.set_state("idle")
+                if errors >= _MAX_CONSECUTIVE_ERRORS:
+                    _set(running=False, stopped_reason=f"microphone failed {errors}x: {exc}")
+                    break
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 15.0)
+                continue
+            errors = 0
+            backoff = 0.5
+            if _stop.is_set():
+                break
+            text = (text or "").strip()
+            if not text:
+                continue  # silence — keep listening
+
+            with _lock:
+                _state["turns"] = int(_state["turns"]) + 1
+                _state["last_turn_at"] = time.time()
+                _state["error"] = ""
+            _record(text, "")
+
+            if is_stop_phrase(text):
+                _record(text, "(conversation ended)")
+                _set(running=False, stopped_reason="stop phrase heard")
+                break
+
+            # Screen-aware turn (DeskDive voice+screen live session, text form).
+            query = text
+            if _state.get("screen"):
+                ctx = _screen_context()
+                if ctx:
+                    query = f"{text}\n\n[screen context] {ctx}"
+
+            _set_phase("thinking")
+            orb_state.set_state("thinking")
+            reply = ""
+            try:
+                from walmai import automation
+
+                if automation.bridge.ready:
+                    reply = automation.bridge.ask(query) or ""
+            except Exception as exc:  # noqa: BLE001 — engine failure is a turn, not a crash
+                reply = ""
+                _set(error=f"engine: {type(exc).__name__}: {exc}")
+            if reply:
+                with _lock:
+                    # fill the reply into the turn we just recorded
+                    if _turns:
+                        _turns[-1]["reply"] = reply
+                if _takeover.is_set():
+                    # DeskDive physical takeover: the user grabbed mouse/keyboard
+                    # while the AI was thinking — the answer is ready but stays
+                    # unsaid; the loop goes back to listening.
+                    _takeover.clear()
+                    orb_state.set_state("idle")
+                    continue
+                _set_phase("speaking")
+                orb_state.set_state("speaking")
+                speak_done = threading.Event()
+                threading.Thread(
+                    target=_barge_listener, args=(speak_done,), daemon=True, name="barge-in"
+                ).start()
+                try:
+                    voice.speak(reply, blocking=True)
+                except Exception as exc:  # noqa: BLE001 — playback failure: turn still counts
+                    _set(error=f"playback: {type(exc).__name__}: {exc}")
+                finally:
+                    speak_done.set()
+            _set_phase("listening")
+            orb_state.set_state("idle")
+    finally:
+        _stop_takeover_listener(listeners)
 
     with _lock:
         if _state["running"]:

@@ -2,7 +2,7 @@
 
 Bare ``walmai`` starts the first-run name setup (the WalmAI flow) and then an
 interactive chat. Other commands: setup, name, chat, voice, serve, start, stop,
-status, restart, gui, doctor, say, listen, version.
+status, restart, gui, doctor, mcp, bench, say, listen, version.
 """
 
 from __future__ import annotations
@@ -40,30 +40,29 @@ def _ensure_name(console) -> str:
 
 
 def _resolve_engine(console):
-    """Return ``(engine_name, engine, model)`` or exit with a helpful message."""
-    from openjarvis.core.config import load_config as oj_load_config
-    from openjarvis.engine import get_engine
-    from openjarvis.intelligence import register_builtin_models
+    """Return ``(engine_name, engine, model, oj_config)`` or exit helpfully.
 
-    register_builtin_models()
-    oj_config = oj_load_config()
-    resolved = get_engine(oj_config)
-    if resolved is None:
+    Delegates to :func:`walmai.mcp_cmd.resolve_engine` — the single source of
+    truth shared by the MCP server, ``walmai bench`` and the API server: the
+    WalmAI inference choices (custom llama.cpp host, provider, model) are
+    applied before engine discovery, so CLI chat talks to the same engine the
+    server does instead of falling back to a default that may not exist.
+    """
+    from walmai import mcp_cmd
+
+    try:
+        engine_name, engine, model = mcp_cmd.resolve_engine()
+    except RuntimeError as exc:
         console.print(
             "[red bold]No inference engine available![/red bold]\n"
-            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys."
+            f"  {exc}\n"
+            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
+            "  Details: walmai doctor"
         )
         sys.exit(1)
-    engine_name, engine = resolved
-    model = getattr(getattr(oj_config, "intelligence", None), "default_model", "") or ""
-    try:
-        available = engine.list_models() or []
-        if available and model not in available:
-            model = available[0]
-    except Exception:
-        pass
-    model = model or engine_name
-    return engine_name, engine, model, oj_config
+    from openjarvis.core.config import load_config as oj_load_config
+
+    return engine_name, engine, model, oj_load_config()
 
 
 # ---------------------------------------------------------------------------
@@ -198,6 +197,14 @@ def _pid_alive(pid: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def _pct(sorted_vals: list[float], p: int) -> float:
+    """Percentile of an already-sorted list (nearest-rank)."""
+    if not sorted_vals:
+        return 0.0
+    k = max(0, min(len(sorted_vals) - 1, int(round((p / 100.0) * (len(sorted_vals) - 1)))))
+    return sorted_vals[k]
 
 
 def _start_daemon(console, port: int | None = None) -> int:
@@ -376,7 +383,9 @@ def build_cli():
     @cli.command()
     @click.argument("action", type=click.Choice(["status", "start", "stop"]))
     @click.option("--minutes", default=10.0, type=float, help="auto-stop after N minutes (0 = no limit)")
-    def conversation(action, minutes):
+    @click.option("--screen/--no-screen", "screen", default=None,
+                  help="screen-aware turns (foreground window + cursor + screenshot per turn); default from config")
+    def conversation(action, minutes, screen):
         """Server-driven hands-free voice loop: walmai conversation start|stop|status."""
         import time as _time
 
@@ -384,11 +393,12 @@ def build_cli():
 
         console = _console()
         if action == "start":
-            st = conv.start(max_minutes=minutes)
+            st = conv.start(max_minutes=minutes, screen=screen)
             if not st.get("running"):
                 console.print(f"[red]Conversation not running: {st.get('error') or st.get('stopped_reason') or 'unknown'}[/red]")
                 raise SystemExit(1)
-            console.print(f"[green]✓ Conversation mode ({minutes or '∞'} min limit) — speak; say 'goodbye' to end.[/green]")
+            screen_note = " · screen-aware" if st.get("screen") else ""
+            console.print(f"[green]✓ Conversation mode ({minutes or '∞'} min limit{screen_note}) — speak; say 'goodbye' to end.[/green]")
             try:
                 while conv.status().get("running"):
                     _time.sleep(0.5)
@@ -404,7 +414,10 @@ def build_cli():
             console.print(f"Conversation stopped · turns: {st.get('turns', 0)}")
             return
         st = conv.status()
-        console.print(f"running: {st['running']} · turns: {st['turns']} · limit: {st['max_minutes'] or '∞'} min")
+        console.print(
+            f"running: {st['running']} · turns: {st['turns']} · limit: {st['max_minutes'] or '∞'} min"
+            f" · screen-aware: {bool(st.get('screen'))} · phase: {st.get('phase', '-')}"
+        )
         if st.get("error"):
             console.print(f"[yellow]{st['error']}[/yellow]")
         from walmai import branding
@@ -492,71 +505,113 @@ def build_cli():
             desktop.main(["--open"])
 
     @cli.command()
-    def doctor():
+    @click.option("--json", "as_json", is_flag=True, help="machine-readable output (DeskDive-style)")
+    def doctor(as_json):
         """Health checks: name, engine, voice, frontend, server."""
         console = _console()
-        rows = []
+        checks: list[dict[str, str]] = []
+
+        def add(name: str, status: str, detail: str, fix: str = "") -> None:
+            checks.append({"check": name, "status": status, "detail": detail, "fix": fix})
+
         # name
         from walmai import branding
 
-        rows.append(("AI name", branding.get_name() if branding.is_setup() else "[yellow]setup pending — walmai setup[/yellow]"))
+        if branding.is_setup():
+            add("AI name", "ok", branding.get_name())
+        else:
+            add("AI name", "fail", "setup pending", "walmai setup")
         # python/node
-        rows.append(("Python", sys.version.split()[0]))
+        add("Python", "info", sys.version.split()[0])
         import shutil
         import subprocess
 
         node = shutil.which("node")
-        rows.append(("Node.js", subprocess.run([node or "node", "--version"], capture_output=True, text=True).stdout.strip() if node else "[red]missing[/red]"))
+        if node:
+            add("Node.js", "ok", subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip())
+        else:
+            add("Node.js", "fail", "missing", "install Node.js (the HUD frontend needs it)")
         # engine
         try:
             engine_name, _engine, model, _cfg = _resolve_engine(console)
-            rows.append(("Engine", f"[green]{engine_name}[/green] · model: {model}"))
+            add("Engine", "ok", f"{engine_name} · model: {model}")
         except SystemExit:
-            rows.append(("Engine", "[red]no engine available[/red]"))
+            add("Engine", "fail", "no engine available", "start llama.cpp / Ollama / vLLM, or set cloud API keys")
         # voice
         from walmai import voice as voice_mod
 
-        rows.append(("Wake word", "[green]openwakeword installed[/green]" if voice_mod.wake_word_available() else "[dim]optional extra: walmai[wakeword][/dim]"))
+        if voice_mod.wake_word_available():
+            add("Wake word", "ok", "openwakeword installed")
+        else:
+            add("Wake word", "info", "optional extra missing", "pip install walmai[wakeword]")
         try:
             import edge_tts  # noqa: F401
 
-            rows.append(("TTS (edge)", "[green]edge-tts available[/green]" if True else ""))
+            add("TTS (edge)", "ok", "edge-tts available")
         except ImportError:
-            rows.append(("TTS (edge)", "[yellow]edge-tts missing[/yellow]"))
-        rows.append(("TTS backend", voice_mod.tts_backend_name()))
-        rows.append(("STT backend", voice_mod.stt_backend_name()))
+            add("TTS (edge)", "warn", "edge-tts missing", "pip install edge-tts")
+        add("TTS backend", "info", voice_mod.tts_backend_name())
+        add("STT backend", "info", voice_mod.stt_backend_name())
         from walmai import ultron_mount
 
         report = ultron_mount.mount_report()
         if report["mounted"]:
-            rows.append(("Feature-parity routes", f"[green]{len(report['mounted'])} group(s) mounted[/green] (managed-agents, approvals, connectors, research, …)"))
+            add("Feature-parity routes", "ok", f"{len(report['mounted'])} group(s) mounted (managed-agents, approvals, connectors, research, …)")
         else:
             src = ultron_mount.find_ultron_src()
-            rows.append(("Feature-parity routes", "[dim]not mounted — voice-layer checkout not found (set WALMAI_ULTRON_SRC)[/dim]" if src is None else "[yellow]found but nothing mounted — see doctor log[/yellow]"))
+            if src is None:
+                add("Feature-parity routes", "info", "not mounted — voice-layer checkout not found", "set WALMAI_ULTRON_SRC")
+            else:
+                add("Feature-parity routes", "warn", "found but nothing mounted", "see doctor log")
         if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
             vs = voice_mod.voicestudio_status()
             if vs.get("reachable"):
-                rows.append(("VoiceStudio", f"[green]reachable[/green] {vs['url']} — TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}"))
+                add("VoiceStudio", "ok", f"reachable {vs['url']} — TTS: {vs.get('tts_active')}, ASR: {vs.get('asr_active')}")
             else:
-                rows.append(("VoiceStudio", f"[yellow]not reachable[/yellow] ({vs.get('url')}) — using built-in engines"))
+                add("VoiceStudio", "warn", f"not reachable ({vs['url']}) — using built-in engines")
         # frontend
         from walmai import services
 
-        rows.append(("HUD frontend", "[green]node_modules ready[/green]" if services.frontend_dependencies_installed() else "[yellow]npm install needed (frontend/)[/yellow]"))
+        if services.frontend_dependencies_installed():
+            add("HUD frontend", "ok", "node_modules ready")
+        else:
+            add("HUD frontend", "warn", "npm install needed (frontend/)", "npm --engine-strict=false install")
         # server
         state = _server_state()
         if state and _pid_alive(state.get("pid", -1)):
-            rows.append(("Server", f"[green]running[/green] PID {state['pid']} — http://{state['host']}:{state['port']}"))
+            add("Server", "ok", f"running PID {state['pid']} — http://{state['host']}:{state['port']}")
         else:
-            rows.append(("Server", "[dim]stopped (walmai start)[/dim]"))
+            add("Server", "info", "stopped", "walmai start")
+        # MCP (DeskDive port)
+        add("MCP server", "info", "walmai mcp — stdio server for OpenCode/Claude Code/Cursor/Codex", "walmai mcp --print-config")
+
+        if as_json:
+            import json as _json
+
+            click.echo(
+                _json.dumps(
+                    {
+                        "ai_name": branding.get_name(),
+                        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "checks": checks,
+                    },
+                    indent=2,
+                )
+            )
+            return
 
         from rich.table import Table
 
+        icons = {"ok": "[green]✓[/green]", "warn": "[yellow]![/yellow]", "fail": "[red]✗[/red]", "info": "[dim]·[/dim]"}
         table = Table(title=f"{branding.get_name()} Doctor")
         table.add_column("Check")
+        table.add_column("Status")
         table.add_column("Result")
-        for k, v in rows:
-            table.add_row(k, str(v))
+        for c in checks:
+            detail = c["detail"]
+            if c["fix"] and c["status"] in ("warn", "fail", "info"):
+                detail = f"{detail} [dim]\u2192 {c['fix']}[/dim]"
+            table.add_row(c["check"], icons.get(c["status"], "·"), str(detail))
         console.print(table)
 
     @cli.command()
@@ -616,6 +671,127 @@ def build_cli():
             )
         else:
             click.echo("Server is reachable only from this machine (127.0.0.1).")
+
+    @cli.command()
+    @click.option("--print-config", is_flag=True, help="print the MCP host config snippet and exit")
+    def mcp(print_config):
+        """Serve the WalmAI tools over stdio MCP (OpenCode / Claude Code / Cursor / Codex)."""
+        from walmai import mcp_cmd
+
+        if print_config:
+            mcp_cmd.print_config()
+            return
+        mcp_cmd.serve_stdio()
+
+    @cli.command()
+    @click.option("--runs", "-n", default=5, type=int, help="measured runs per benchmark")
+    @click.option("--json", "as_json", is_flag=True, help="machine-readable output")
+    def bench(runs, as_json):
+        """Latency benchmarks: screen capture, volume, window, engine (DeskDive's bench port)."""
+        import json as _json
+
+        from walmai import branding, system_access
+
+        console = _console()
+        results: list[dict] = []
+
+        def measure(name: str, fn, n: int | None = None) -> None:
+            times: list[float] = []
+            error = ""
+            for _ in range(n or runs):
+                t0 = time.perf_counter()
+                try:
+                    fn()
+                except Exception as exc:
+                    error = f"{type(exc).__name__}: {exc}"
+                    break
+                times.append((time.perf_counter() - t0) * 1000.0)
+            row: dict = {"benchmark": name, "runs": len(times)}
+            if times:
+                s = sorted(times)
+                row["p50_ms"] = round(_pct(s, 50), 2)
+                row["p95_ms"] = round(_pct(s, 95), 2)
+                row["min_ms"] = round(s[0], 2)
+                row["max_ms"] = round(s[-1], 2)
+            if error:
+                row["error"] = error
+            results.append(row)
+
+        measure("screen capture (PNG)", system_access.screenshot, max(2, min(runs, 5)))
+
+        def _vol_round_trip():
+            lvl = system_access.volume_get()
+            if lvl is not None:
+                system_access.volume_set(lvl)  # same level: honest round-trip, no audible change
+
+        measure("volume round-trip", _vol_round_trip)
+        measure("foreground window", system_access.foreground_window)
+        measure("mouse position", system_access.cursor_pos)
+
+        # Engine: one warm call first (the first call pays model-load latency).
+        try:
+            engine_name, engine, model, _cfg = _resolve_engine(console)
+        except SystemExit:
+            engine_name, engine, model = None, None, ""
+        if engine is not None:
+
+            def _gen():
+                from walmai.automation import to_engine_messages
+
+                engine.generate(
+                    to_engine_messages([{"role": "user", "content": "Reply with exactly: OK."}]),
+                    model=model,
+                    temperature=0.0,
+                    max_tokens=8,
+                )
+
+            try:
+                _gen()  # warm-up
+                measure(f"engine generate ({engine_name} · {model})", _gen)
+            except Exception as exc:
+                results.append({"benchmark": "engine generate", "runs": 0, "error": f"{type(exc).__name__}: {exc}"})
+        else:
+            results.append({"benchmark": "engine generate", "runs": 0, "error": "no engine available"})
+
+        if as_json:
+            click.echo(
+                _json.dumps(
+                    {
+                        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "runs": runs,
+                        "results": results,
+                    },
+                    indent=2,
+                )
+            )
+            return
+
+        from rich.table import Table
+
+        table = Table(title=f"{branding.get_name()} Bench ({runs} runs)")
+        table.add_column("Benchmark")
+        table.add_column("n")
+        table.add_column("p50 ms")
+        table.add_column("p95 ms")
+        table.add_column("min ms")
+        table.add_column("max ms")
+        for row in results:
+            if row.get("error") and "p50_ms" not in row:
+                table.add_row(row["benchmark"], "0", f"[red]{str(row['error'])[:70]}[/red]", "", "", "")
+            else:
+                table.add_row(
+                    row["benchmark"],
+                    str(row.get("runs", 0)),
+                    str(row.get("p50_ms", "-")),
+                    str(row.get("p95_ms", "-")),
+                    str(row.get("min_ms", "-")),
+                    str(row.get("max_ms", "-")),
+                )
+        console.print(table)
+        console.print(
+            "[dim]DeskDive reference (native Rust): 5.74ms p50 capture · 10.74ms Stop ack. "
+            "WalmAI's capture runs through PowerShell — real numbers, not fake ones.[/dim]"
+        )
 
     @cli.command()
     def version():

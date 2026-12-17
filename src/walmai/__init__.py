@@ -19,6 +19,6 @@ Entry points
 
 from walmai.config import DEFAULT_AI_NAME  # noqa: F401
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"
 
 __all__ = ["__version__", "DEFAULT_AI_NAME"]

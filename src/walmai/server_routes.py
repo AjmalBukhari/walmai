@@ -628,6 +628,10 @@ def wake_stop() -> JSONResponse:
 
 class ConversationStartBody(BaseModel):
     max_minutes: float = Field(default=10.0, ge=0.0, le=1440.0)
+    screen: bool | None = Field(
+        default=None,
+        description="Screen-aware turns (foreground window + cursor + screenshot per turn); None = config default.",
+    )
 
 
 @router.get("/conversation/status")
@@ -643,7 +647,7 @@ def conversation_start(body: ConversationStartBody) -> JSONResponse:
     run (already-running is reported honestly in the body, not an error)."""
     from walmai import conversation
 
-    st = conversation.start(max_minutes=body.max_minutes)
+    st = conversation.start(max_minutes=body.max_minutes, screen=body.screen)
     return JSONResponse(st, status_code=200 if st.get("running") else 503)
 
 
@@ -652,6 +656,28 @@ def conversation_stop() -> JSONResponse:
     from walmai import conversation
 
     return JSONResponse(conversation.stop())
+
+
+class ConversationScreenBody(BaseModel):
+    screen: bool
+
+
+@router.get("/conversation/screen")
+def conversation_screen_get() -> JSONResponse:
+    """Whether conversation turns carry screen context (foreground + cursor + screenshot)."""
+    from walmai import config as wconfig
+
+    return JSONResponse({"screen": bool(wconfig.load_config().desktop.conversation_screen)})
+
+
+@router.post("/conversation/screen")
+def conversation_screen_set(body: ConversationScreenBody) -> JSONResponse:
+    from walmai import config as wconfig
+
+    cfg = wconfig.load_config()
+    cfg.desktop.conversation_screen = bool(body.screen)
+    wconfig.save_config(cfg)
+    return JSONResponse({"ok": True, "screen": cfg.desktop.conversation_screen})
 
 
 # ---------------------------------------------------------------------------

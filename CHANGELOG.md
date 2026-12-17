@@ -3,6 +3,59 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.13.0] — 2026-12-17
+
+### Added
+- **MCP stdio server (`walmai mcp`)**: 13 tools for coding agents (OpenCode,
+  Claude Code, Cursor, Codex) over newline-delimited JSON-RPC — `ask`
+  (JARVIS brain: persona + activated skills + LIVE system context per
+  request), `system_vitals`, `volume_get`/`volume_set`, `screenshot`,
+  `foreground_window`, `window_action`, `power_action`, `mouse_position`,
+  `skills_list`, `skills_set_active`, `audit_tail`, `session_status`.
+  `walmai mcp --print-config` prints ready host snippets (OpenCode,
+  Claude Code/Cursor, Codex). Destructive `power_action("shutdown")`
+  requires `confirm: true` — the MCP port of DeskDive's `Confirm` gate.
+- **`walmai doctor --json`**: structured health checks — every row carries
+  a status (`ok`/`warn`/`fail`/`info`) and a one-line fix hint
+  (DeskDive-style machine-readable diagnostics).
+- **`walmai bench`**: real latency benchmarks — screen capture, volume
+  round-trip, foreground window, mouse position, engine generate (one warm
+  call + measured p50/p95/min/max). `--json` for machines, rich table for
+  humans; DeskDive's native-Rust reference numbers printed for honesty.
+- **Screen-aware conversation turns**: `walmai conversation start --screen`
+  (or Settings → Conversation mode → "Screen-aware turns", or
+  `desktop.conversation_screen` config, or `POST /conversation/start
+  {"screen": true}`) appends the foreground window, cursor position and a
+  fresh screenshot path to every turn's query — DeskDive's voice+screen
+  live session in text form, no vision model required. New routes
+  `GET/POST /v1/walmai/conversation/screen`.
+- **Physical takeover pause**: during conversation, a real mouse click or
+  keypress while the AI is thinking or speaking pauses it — the answer is
+  ready but stays unsaid and the loop returns to listening (DeskDive's
+  physical-takeover port, pynput listeners).
+- **Voice barge-in**: the user's voice during TTS playback interrupts the
+  playback (`voice.interrupt()` + `record_until_silence(on_speech=…)` hooks).
+- **Double-Escape kill switch**: Escape twice within 600 ms hides the orb
+  and stops a running conversation session (DeskDive's double-Escape Stop).
+- **Orb click-through**: right-click-menu + tray toggle — mouse clicks pass
+  through the orb to the desktop (`WS_EX_TRANSPARENT`, persisted in
+  `desktop.orb_click_through`, applied from the first frame). DeskDive HUD
+  exclusion port.
+- **About page**: MCP server hint with the `walmai mcp --print-config`
+  command.
+
+### Fixed
+- **One source of truth for engine resolution**: CLI chat, `walmai bench`,
+  `walmai doctor` and MCP `ask` now apply WalmAI's inference choices
+  (custom llama.cpp host, provider, model) before engine discovery. The
+  CLI path used to fall back to a default engine that might not exist
+  (NIM 404) while the API server talked to the user's own server.
+- **EngineBridge message shape**: dict messages are normalized to
+  OpenJarvis `Message` objects before `engine.generate` — engines call
+  `messages_to_dicts`, which reads `m.role.value` and crashed on raw dicts
+  (latent bug in every direct bridge call: conversation turns, workflows,
+  teams, MCP `ask`, bench).
+
 ## [0.12.0] — 2026-12-15
 
 ### Added

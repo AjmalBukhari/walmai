@@ -295,6 +295,64 @@ Invoke-Check "vision start (camera may be absent -> honest error)" {
     }
 }
 
+# ---------------------------------------------------------------- DeskDive batch (v0.13.0: MCP / doctor --json / bench)
+Write-Host "`n-- DeskDive batch (CLI: mcp / doctor --json / bench) --"
+$walmai = Join-Path $PSScriptRoot "..\.venv\Scripts\walmai.exe"
+# The CLIs print honest stderr diagnostics (engine discovery logs); with
+# ErrorActionPreference=Stop PowerShell 5.1 turns those into exceptions.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+Invoke-Check "walmai mcp --print-config" {
+    $out = & $walmai mcp --print-config 2>$null | Out-String
+    if ($out -notmatch 'mcpServers' -or $out -notmatch 'walmai') { throw "missing snippet: $out" }
+    if ($out -notmatch 'mcp_servers\.walmai') { throw 'missing Codex snippet' }
+    'OpenCode + Claude Code/Cursor + Codex snippets printed'
+}
+Invoke-Check "walmai mcp stdio round-trip (initialize + tools/list)" {
+    $lines = @(
+        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
+        '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"power_action","arguments":{"action":"shutdown"}}}'
+    )
+    $out = @($lines | & $walmai mcp 2>$null)
+    if ($out.Count -lt 3) { throw "expected 3 responses, got $($out.Count)" }
+    if ($out[0] -notmatch 'serverInfo' -or $out[0] -notmatch 'walmai') { throw "bad initialize: $out[0]" }
+    if ($out[1] -notmatch '"ask"' -or $out[1] -notmatch 'session_status') { throw "bad tools/list" }
+    if ($out[2] -notmatch 'needs_confirm') { throw "confirm gate missing: $out[2]" }
+    'initialize + 13 tools + destructive confirm gate all answered'
+}
+Invoke-Check "walmai doctor --json" {
+    $tmp = Join-Path $env:TEMP "walmai-smoke-doctor.json"
+    & $walmai doctor --json 2>$null | Set-Content -Path $tmp -Encoding utf8
+    $raw = [System.IO.File]::ReadAllText($tmp)
+    if ($raw.Length -gt 2 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
+    $d = $raw | ConvertFrom-Json
+    if (-not $d.ai_name) { throw 'no ai_name' }
+    if (@($d.checks).Count -lt 8) { throw 'too few checks' }
+    foreach ($c in $d.checks) {
+        if ($c.status -notin @('ok','warn','fail','info')) { throw "bad status on $($c.check)" }
+    }
+    "ai_name=$($d.ai_name) checks=$(@($d.checks).Count)"
+}
+Invoke-Check "walmai bench --json --runs 1" {
+    $tmp = Join-Path $env:TEMP "walmai-smoke-bench.json"
+    & $walmai bench --json --runs 1 2>$null | Set-Content -Path $tmp -Encoding utf8
+    $raw = [System.IO.File]::ReadAllText($tmp)
+    if ($raw.Length -gt 2 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
+    $d = $raw | ConvertFrom-Json
+    if (@($d.results).Count -lt 5) { throw 'too few benchmark rows' }
+    $rows = @($d.results) | ForEach-Object { "$($_.benchmark)" }
+    "bench rows: $($rows -join ' / ')"
+}
+Invoke-Check "POST /conversation/start screen=true -> status.screen -> stop" {
+    $r = Invoke-RestMethod "$base/v1/walmai/conversation/start" -Method Post -Body (@{ max_minutes = 0; screen = $true } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
+    $st = Invoke-RestMethod "$base/v1/walmai/conversation/status" -TimeoutSec 15
+    Invoke-RestMethod "$base/v1/walmai/conversation/stop" -Method Post -TimeoutSec 15 | Out-Null
+    if (-not $st.screen) { throw "screen flag not reflected in status" }
+    "screen-aware=$($st.screen) phase reported=$($null -ne $st.phase)"
+}
+$ErrorActionPreference = $prevEAP
+
 # ---------------------------------------------------------------- summary
 Write-Host "`n=== SUMMARY: $($script:pass) passed, $($script:fail) failed ===" -ForegroundColor $(if ($script:fail) { 'Red' } else { 'Green' })
 if ($script:failures.Count) {

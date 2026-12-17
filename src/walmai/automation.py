@@ -37,6 +37,31 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 
+def to_engine_messages(messages: list[dict[str, Any]]) -> list[Any]:
+    """Normalize OpenAI-style dicts to ``Message`` objects for engine.generate.
+
+    Every OpenJarvis engine calls ``messages_to_dicts`` which reads
+    ``m.role.value`` — raw dicts crash it. Chat via the server handler builds
+    Message objects itself, but the WalmAI-side callers (EngineBridge,
+    ``walmai mcp`` ask, ``walmai bench``) go straight to the engine, so the
+    conversion lives here — one source of truth for all three.
+    """
+    from openjarvis.core.types import Message, Role
+
+    out: list[Any] = []
+    for m in messages:
+        if isinstance(m, Message):
+            out.append(m)
+            continue
+        role_value = str((m or {}).get("role", "user") or "user")
+        try:
+            role = Role(role_value)
+        except ValueError:
+            role = Role.USER
+        out.append(Message(role=role, content=str((m or {}).get("content") or "")))
+    return out
+
+
 class EngineBridge:
     """Translates ``system.ask(prompt, **kw)`` calls into engine.generate."""
 
@@ -73,7 +98,7 @@ class EngineBridge:
         if engine is None:
             raise RuntimeError("No inference engine configured (bridge not initialised)")
         out = engine.generate(
-            messages,
+            to_engine_messages(messages),
             model=model or default_model or None,
             temperature=temperature,
             max_tokens=max_tokens,

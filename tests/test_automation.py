@@ -30,8 +30,19 @@ class FakeEngine:
 
     def generate(self, messages, *, model=None, temperature=0.7, max_tokens=1024):
         self.calls.append(messages)
-        last = messages[-1].get("content", "") if isinstance(messages[-1], dict) else ""
+        last = _msg_content(messages[-1])
         return {"content": f"fake-reply({len(messages)}):{last[:40]}"}
+
+
+def _msg_content(m) -> str:
+    """Content of a message in either wire shape (dict or Message object).
+
+    The bridge normalizes OpenAI-style dicts to OpenJarvis ``Message``
+    objects before hitting the engine (v0.13.0), so tests must accept both.
+    """
+    if isinstance(m, dict):
+        return str(m.get("content", "") or "")
+    return str(getattr(m, "content", "") or "")
 
 
 @pytest.fixture()
@@ -92,7 +103,7 @@ def test_workflow_crud_and_ai_step(bridged):
     assert rec["ok"] is True
     assert rec["steps"][0]["ok"] is True
     assert rec["context"]["answer"].startswith("fake-reply")
-    assert "hello Jarivs" in str(bridged.calls[0][-1]["content"]) or "hello Jarivs" in str(bridged.calls)
+    assert "hello Jarivs" in str(_msg_content(bridged.calls[0][-1])) or "hello Jarivs" in str(bridged.calls)
 
     runs = automation.workflow_runs()
     assert runs and runs[-1]["wf_id"] == "demo1"
@@ -279,7 +290,7 @@ def test_team_pipeline_runs_roles_in_order(bridged):
     assert rec["outputs"][1]["role"] == "reviewer"
     # The reviewer sees the drafter's output in its transcript.
     reviewer_messages = bridged.calls[-1]
-    assert any("fake-reply" in str(m.get("content", "")) for m in reviewer_messages)
+    assert any("fake-reply" in str(_msg_content(m)) for m in reviewer_messages)
 
     runs = automation.team_runs("t1")
     assert runs and runs[0]["team_id"] == "t1"

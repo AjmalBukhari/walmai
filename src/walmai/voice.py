@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import os
+from typing import Any
 
 import numpy as np
 
@@ -497,6 +498,21 @@ def speak(text: str, blocking: bool = True) -> None:
         orb_state.set_state("speaking")
 
 
+def interrupt() -> None:
+    """Stop any in-flight TTS playback (barge-in / physical takeover).
+
+    sounddevice's ``stop()`` cancels playback and releases ``sd.wait()``,
+    so the blocking ``speak()`` call returns early. No-op when the last-resort
+    PowerShell player is the one running.
+    """
+    try:
+        import sounddevice as sd
+
+        sd.stop()
+    except Exception:
+        pass
+
+
 def _play(audio: np.ndarray, sr: int) -> None:
     try:
         import sounddevice as sd
@@ -571,8 +587,15 @@ def record_until_silence(
     samplerate: int = 16000,
     silence_thresh: float = 0.01,
     max_seconds: float = 15.0,
+    on_speech: Any = None,
+    stop_event: Any = None,
 ) -> tuple[np.ndarray, int]:
-    """Microphone capture with silence detection (push-to-talk style)."""
+    """Microphone capture with silence detection (push-to-talk style).
+
+    ``on_speech`` fires once on the first voiced block — the barge-in hook
+    (DeskDive's physical-takeover pause, voice form). ``stop_event`` ends
+    the capture early when set (playback finished, session stopped).
+    """
     import sounddevice as sd
 
     frames: list[np.ndarray] = []
@@ -580,11 +603,21 @@ def record_until_silence(
     block = int(samplerate * 0.1)
     max_blocks = int(max_seconds / 0.1)
     threshold = silence_thresh * 32768
+    speech_fired = False
 
     def callback(indata, _frames_count, _time, status):
+        nonlocal speech_fired
         if status:
             return
         frames.append(indata.copy())
+        if on_speech is not None and not speech_fired:
+            voiced = np.max(np.abs(indata.astype(np.float32) / 32768.0)) > silence_thresh
+            if voiced:
+                speech_fired = True
+                try:
+                    on_speech()
+                except Exception:
+                    pass
 
     with sd.InputStream(samplerate=samplerate, channels=1, dtype="int16",
                         callback=callback, blocksize=block):
@@ -592,6 +625,8 @@ def record_until_silence(
 
         start = time.time()
         while time.time() - start < max_seconds:
+            if stop_event is not None and stop_event.is_set():
+                break
             time.sleep(0.1)
             if len(frames) >= 3:
                 recent = np.concatenate(frames[-3:]).flatten()

@@ -1216,6 +1216,8 @@ export interface ConversationStatus {
   max_minutes: number;
   error: string;
   stopped_reason: string;
+  screen: boolean;
+  phase: string;
   recent: Array<{ ts: number; user: string; reply: string }>;
 }
 
@@ -1225,11 +1227,11 @@ export async function fetchConversationStatus(): Promise<ConversationStatus> {
   return res.json();
 }
 
-export async function startConversation(maxMinutes = 10): Promise<ConversationStatus> {
+export async function startConversation(maxMinutes = 10, screen?: boolean | null): Promise<ConversationStatus> {
   const res = await apiFetch('/v1/walmai/conversation/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ max_minutes: maxMinutes }),
+    body: JSON.stringify({ max_minutes: maxMinutes, screen: screen ?? null }),
   });
   if (!res.ok) {
     let detail = '';
@@ -1248,6 +1250,24 @@ export async function stopConversation(): Promise<ConversationStatus> {
   const res = await apiFetch('/v1/walmai/conversation/stop', { method: 'POST' });
   if (!res.ok) throw new Error(`Conversation stop failed: ${res.status}`);
   return res.json();
+}
+
+export async function fetchConversationScreen(): Promise<boolean> {
+  const res = await apiFetch('/v1/walmai/conversation/screen');
+  if (!res.ok) throw new Error(`Conversation screen setting failed: ${res.status}`);
+  const body = await res.json();
+  return Boolean(body.screen);
+}
+
+export async function setConversationScreen(screen: boolean): Promise<boolean> {
+  const res = await apiFetch('/v1/walmai/conversation/screen', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ screen }),
+  });
+  if (!res.ok) throw new Error(`Conversation screen setting failed: ${res.status}`);
+  const body = await res.json();
+  return Boolean(body.screen);
 }
 
 export interface VoiceEngines {

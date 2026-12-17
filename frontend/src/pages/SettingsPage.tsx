@@ -39,6 +39,8 @@ import {
   isTauri,
   apiFetch,
   fetchConversationStatus,
+  fetchConversationScreen,
+  setConversationScreen,
   startConversation,
   stopConversation,
   fetchVoiceEngines,
@@ -580,6 +582,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [devices, setDevices] = useState<AudioDevices | null>(null);
   const [camScan, setCamScan] = useState<CameraScan | null>(null);
   const [conv, setConv] = useState<ConversationStatus | null>(null);
+  const [convScreen, setConvScreen] = useState(false);
   const [wake, setWake] = useState<WakeStatus | null>(null);
   const [hotkey, setHotkeyState] = useState<HotkeyStatus | null>(null);
   const [hotkeyDraft, setHotkeyDraft] = useState<string | null>(null);
@@ -667,6 +670,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
         }
       }).catch(() => undefined);
       fetchVisionCameras().then((c) => { if (alive) setCamScan(c); }).catch(() => undefined);
+      fetchConversationScreen().then((s) => { if (alive) setConvScreen(s); }).catch(() => undefined);
     };
     const loadLive = () => {
       fetchConversationStatus().then((c) => { if (alive) setConv(c); }).catch(() => undefined);
@@ -742,13 +746,13 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
 
   const convStart = useCallback(async () => {
     try {
-      const st = await startConversation(10);
+      const st = await startConversation(10, convScreen);
       setConv(st);
       toast.success('Conversation mode started — speak freely');
     } catch (e: any) {
       toast.error(e?.message ?? 'Conversation start failed');
     }
-  }, []);
+  }, [convScreen]);
 
   const convStop = useCallback(async () => {
     try {
@@ -1459,6 +1463,30 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
                 <span className="w-2 h-2 rounded-full" style={{ background: conv?.running ? 'var(--color-success)' : 'var(--color-text-tertiary)' }} />
               </div>
             </SettingRow>
+            <SettingRow
+              label="Screen-aware turns"
+              description="Each turn carries live screen context — foreground window, cursor position and a fresh screenshot path — so the assistant knows what you are looking at (DeskDive-style voice + screen session, text form)."
+            >
+              <button
+                onClick={async () => {
+                  try {
+                    const next = await setConversationScreen(!convScreen);
+                    setConvScreen(next);
+                    toast.success(next ? 'Screen-aware turns on — applies to the next conversation start' : 'Screen-aware turns off');
+                  } catch (e: any) {
+                    toast.error(e?.message ?? 'Screen setting failed');
+                  }
+                }}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+                style={{
+                  background: convScreen ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                  color: convScreen ? '#fff' : 'var(--color-text)',
+                  border: '1px solid var(--color-border)',
+                }}
+              >
+                {convScreen ? 'On — click to disable' : 'Off — click to enable'}
+              </button>
+            </SettingRow>
             {conv && conv.recent.length > 0 && (
               <div className="mt-3 flex flex-col gap-1">
                 {conv.recent.slice(-4).map((t, i) => (
@@ -1639,6 +1667,12 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               </p>
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 WalmAI is built on open-source components (Apache-2.0) — see ATTRIBUTION.md.
+              </p>
+              <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)' }}>
+                Coding agents can drive {aiName()} directly: the stdio MCP server exposes ask,
+                system control, skills and vitals — run{' '}
+                <code className="hud-mono" style={{ color: 'var(--color-text-secondary)' }}>walmai mcp --print-config</code>{' '}
+                for the OpenCode / Claude Code / Cursor / Codex snippet.
               </p>
               <div className="flex gap-3 mt-3 text-xs flex-wrap">
                 <a

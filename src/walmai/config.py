@@ -68,6 +68,8 @@ class DesktopConfig:
     orb_color: str = "#e10600"  # WalmAI red — branding applies on top
     autostart: bool = False
     hotkey: str = "<ctrl>+<alt>+w"  # global activate combo (pynput syntax)
+    orb_click_through: bool = False  # DeskDive HUD port: clicks pass through the orb to the desktop
+    conversation_screen: bool = False  # screen-aware conversation turns (foreground + cursor + screenshot)
 
 
 @dataclass
