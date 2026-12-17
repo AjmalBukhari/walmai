@@ -219,6 +219,53 @@ def test_voice_interrupt_never_raises():
     voice.interrupt()  # no active playback: silent no-op, must not raise
 
 
+def test_walmai_savings_route_honest():
+    """GET /v1/walmai/savings — real telemetry only, no default rate card.
+
+    The OpenJarvis /v1/savings fixture providers (GPT-5.6 Sol, Claude Fable 5,
+    Gemini 3.1 Pro) must never leak into the WalmAI panel data.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai.server_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        r = c.get("/v1/walmai/savings")
+    assert r.status_code == 200
+    d = r.json()
+    assert {"session", "local", "cloud", "models"} <= set(d)
+    assert d["local"]["api_cost_usd"] == 0.0  # local inference has no API bill
+    blob = json.dumps(d).lower()
+    for fixture in ("gpt-5.6-sol", "claude-fable-5", "gemini-3.1-pro"):
+        assert fixture not in blob, f"fixture provider {fixture} leaked into savings"
+
+
+def test_conversation_screen_routes_roundtrip():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai import config as wconfig
+    from walmai.server_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as c:
+        before = wconfig.load_config().desktop.conversation_screen
+        try:
+            r = c.post("/v1/walmai/conversation/screen", json={"screen": not before})
+            assert r.status_code == 200
+            assert r.json()["screen"] == (not before)
+            r = c.get("/v1/walmai/conversation/screen")
+            assert r.json()["screen"] == (not before)
+        finally:
+            cfg = wconfig.load_config()
+            cfg.desktop.conversation_screen = before
+            wconfig.save_config(cfg)
+
+
 def _cli():
     from walmai.cli import build_cli
 

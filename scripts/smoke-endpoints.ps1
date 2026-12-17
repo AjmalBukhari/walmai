@@ -61,6 +61,7 @@ $getEndpoints = @(
     '/v1/walmai/teams/runs', '/v1/walmai/system/info', '/v1/walmai/system/audit',
     '/v1/walmai/inference/provider', '/v1/walmai/browser/status',
     '/v1/walmai/vision/status', '/v1/walmai/conversation/status',
+    '/v1/walmai/conversation/screen', '/v1/walmai/savings',
     '/v1/walmai/voice/engines', '/v1/walmai/hotkey',
     '/v1/walmai/voice/devices', '/v1/walmai/vision/cameras',
     '/v1/speech/health', '/v1/speech/tts/health'

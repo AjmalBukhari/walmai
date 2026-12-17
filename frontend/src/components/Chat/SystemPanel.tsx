@@ -3,14 +3,13 @@ import {
   Zap,
   Activity,
   Thermometer,
-  TrendingDown,
   Cloud,
   HardDrive,
   Hash,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
-import { getBase, authHeaders } from '../../lib/api';
+import { getBase, authHeaders, fetchWalmaiSavings, type WalmaiSavings } from '../../lib/api';
 
 interface EnergyData {
   total_energy_j?: number;
@@ -26,24 +25,28 @@ interface TelemetryStats {
 }
 
 export function SystemPanel() {
-  const savings = useAppStore((s) => s.savings);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const liveEnergy = useAppStore((s) => s.liveEnergy);
   const [energy, setEnergy] = useState<EnergyData | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetryStats | null>(null);
+  const [wsavings, setWsavings] = useState<WalmaiSavings | null>(null);
 
   const fetchData = useCallback(async () => {
     try {
       const base = getBase();
-      const [energyRes, telRes] = await Promise.allSettled([
+      const [energyRes, telRes, wsavingsRes] = await Promise.allSettled([
         fetch(`${base}/v1/telemetry/energy`, { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
         fetch(`${base}/v1/telemetry/stats`, { headers: authHeaders() }).then((r) => (r.ok ? r.json() : null)),
+        fetchWalmaiSavings(),
       ]);
       if (energyRes.status === 'fulfilled' && energyRes.value) {
         setEnergy(energyRes.value as EnergyData);
       }
       if (telRes.status === 'fulfilled' && telRes.value) {
         setTelemetry(telRes.value as TelemetryStats);
+      }
+      if (wsavingsRes.status === 'fulfilled' && wsavingsRes.value) {
+        setWsavings(wsavingsRes.value as WalmaiSavings);
       }
     } catch {
       // best-effort
@@ -55,19 +58,6 @@ export function SystemPanel() {
     const interval = setInterval(fetchData, 3000);
     return () => clearInterval(interval);
   }, [fetchData]);
-
-  // Re-fetch energy/telemetry when savings updates (after a chat message)
-  useEffect(() => {
-    if (savings) fetchData();
-  }, [savings, fetchData]);
-
-  // Real cloud comparison rows — computed by the SERVER from this session's
-  // actual token usage (openjarvis.server.savings.compute_savings, provider
-  // list rates). The frontend never invents prices.
-  const cloudRows = (savings?.per_provider ?? [])
-    .filter((p) => (p.total_cost ?? 0) > 0 || (savings?.total_calls ?? 0) > 0)
-    .slice()
-    .sort((a, b) => b.total_cost - a.total_cost);
 
   return (
     <div
@@ -104,8 +94,8 @@ export function SystemPanel() {
             Session
           </h4>
           <div className="grid grid-cols-2 gap-2">
-            <MiniStat icon={Hash} label="Requests" value={String(savings?.total_calls ?? telemetry?.total_requests ?? 0)} />
-            <MiniStat icon={Hash} label="Output Tokens" value={formatNumber(savings?.total_completion_tokens ?? telemetry?.total_tokens ?? 0)} />
+            <MiniStat icon={Hash} label="Requests" value={String(wsavings?.session.calls ?? telemetry?.total_requests ?? 0)} />
+            <MiniStat icon={Hash} label="Tokens" value={formatNumber(wsavings?.session.tokens ?? telemetry?.total_tokens ?? 0)} />
           </div>
         </section>
 
@@ -140,10 +130,12 @@ export function SystemPanel() {
         </section>
 
 
-        {/* Cost Comparison — server-computed from real session usage */}
+        {/* Session cost — REAL data only: $0 API cost for local inference,
+            measured energy, the engines actually called. No default rate
+            card, no invented prices. */}
         <section>
           <h4 className="text-[11px] font-medium uppercase tracking-wide mb-2" style={{ color: 'var(--color-text-tertiary)' }}>
-            Cost Comparison
+            Session cost
           </h4>
 
           {/* Local */}
@@ -154,47 +146,72 @@ export function SystemPanel() {
             <HardDrive size={14} style={{ color: 'var(--color-accent)' }} />
             <div className="flex-1 min-w-0">
               <div className="text-xs font-medium truncate" style={{ color: 'var(--color-text)' }}>Local (your hardware)</div>
+              {(wsavings?.local.engines.length ?? 0) > 0 ? (
+                <div className="text-[10px] truncate" style={{ color: 'var(--color-text-tertiary)' }}>
+                  {wsavings!.local.engines
+                    .map(
+                      (e) =>
+                        `${e.engine} · ${e.tokens} tok${e.throughput_tok_s > 0 ? ` · ${e.throughput_tok_s} tok/s` : ''}`,
+                    )
+                    .join(' · ')}
+                </div>
+              ) : (
+                <div className="text-[10px]" style={{ color: 'var(--color-text-tertiary)' }}>
+                  no inference yet this session
+                </div>
+              )}
             </div>
-            <div className="text-sm font-semibold" style={{ color: 'var(--color-success)' }}>
-              ${(savings?.local_cost ?? 0).toFixed(4)}
+            <div className="text-right shrink-0">
+              <div className="text-sm font-semibold" style={{ color: 'var(--color-success)' }}>
+                ${wsavings?.local.api_cost_usd.toFixed(4) ?? '0.0000'}
+              </div>
+              <div className="text-[9px]" style={{ color: 'var(--color-text-tertiary)' }}>API cost</div>
             </div>
           </div>
 
-          {/* Cloud providers — real list prices, real token counts */}
-          {cloudRows.length === 0 ? (
-            <div className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
-              No usage yet this session — chat with your AI and the cloud costs you avoid appear here, computed from real token counts.
+          {/* Measured energy — real NVML-backed joules from this session */}
+          <div
+            className="flex items-center gap-2 rounded-lg px-3 py-2 mb-2"
+            style={{ background: 'var(--color-bg-secondary)', border: '1px solid transparent' }}
+          >
+            <Zap size={14} style={{ color: 'var(--color-text-tertiary)' }} />
+            <div className="flex-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              Measured energy (session)
             </div>
-          ) : (
+            <div className="text-xs font-mono" style={{ color: 'var(--color-text)' }}>
+              {((wsavings?.session.energy_joules ?? 0) / 1000).toFixed(1)} kJ
+            </div>
+          </div>
+
+          {/* Cloud — only shown when the session ACTUALLY called cloud engines */}
+          {(wsavings?.cloud.calls ?? 0) > 0 ? (
             <div className="flex flex-col gap-1.5">
-              {cloudRows.map((provider) => {
-                const saved = (provider.total_cost ?? 0) - (savings?.local_cost ?? 0);
-                return (
-                  <div
-                    key={provider.provider}
-                    className="flex items-center gap-2 rounded-lg px-3 py-2"
-                    style={{ background: 'var(--color-bg-secondary)', border: '1px solid transparent' }}
-                  >
-                    <Cloud size={14} style={{ color: 'var(--color-text-tertiary)' }} />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>
-                        {provider.label || provider.provider}
-                      </div>
+              {wsavings!.cloud.engines.map((e) => (
+                <div
+                  key={e.engine}
+                  className="flex items-center gap-2 rounded-lg px-3 py-2"
+                  style={{ background: 'var(--color-bg-secondary)', border: '1px solid transparent' }}
+                >
+                  <Cloud size={14} style={{ color: 'var(--color-text-tertiary)' }} />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                      Cloud · {e.engine}
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-mono" style={{ color: 'var(--color-text)' }}>
-                        ${(provider.total_cost ?? 0).toFixed(4)}
-                      </div>
-                      {saved > 0.0001 && (
-                        <div className="text-[9px] flex items-center gap-0.5 justify-end" style={{ color: 'var(--color-success)' }}>
-                          <TrendingDown size={8} />
-                          ${saved.toFixed(4)} saved
-                        </div>
-                      )}
+                    <div className="text-[10px] truncate" style={{ color: 'var(--color-text-tertiary)' }}>
+                      {e.calls} call{e.calls === 1 ? '' : 's'} · {e.tokens} tokens
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              ))}
+              <div className="text-[10px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
+                Cloud billing lives in your provider dashboard — WalmAI never invents prices.
+              </div>
+            </div>
+          ) : (
+            <div className="text-[11px] px-1" style={{ color: 'var(--color-text-tertiary)' }}>
+              {(wsavings?.session.calls ?? 0) > 0
+                ? 'No cloud API calls this session — 100% on your hardware.'
+                : 'No usage yet this session — chat with your AI and the real costs appear here.'}
             </div>
           )}
 

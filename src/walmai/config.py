@@ -164,6 +164,10 @@ def _default_document() -> tomlkit.TOMLDocument:
     desktop.add("autostart", False)
     desktop.add(tomlkit.comment("global activate hotkey (pynput syntax: <ctrl>+<alt>+w)"))
     desktop.add("hotkey", "<ctrl>+<alt>+w")
+    desktop.add(tomlkit.comment("mouse clicks pass through the orb to the desktop (DeskDive HUD exclusion)"))
+    desktop.add("orb_click_through", False)
+    desktop.add(tomlkit.comment("screen-aware conversation turns (foreground + cursor + screenshot per turn)"))
+    desktop.add("conversation_screen", False)
     doc.add("desktop", desktop)
 
     server = tomlkit.table()
@@ -250,6 +254,8 @@ def load_config() -> WalmAIConfig:
                 orb_color=str(desktop_tbl.get("orb_color", desktop.orb_color)),
                 autostart=bool(desktop_tbl.get("autostart", False)),
                 hotkey=str(desktop_tbl.get("hotkey", desktop.hotkey)),
+                orb_click_through=bool(desktop_tbl.get("orb_click_through", False)),
+                conversation_screen=bool(desktop_tbl.get("conversation_screen", False)),
             )
 
         server_tbl = raw.get("server", None)
@@ -343,6 +349,8 @@ def save_config(cfg: WalmAIConfig) -> None:
         desktop_tbl["orb_color"] = cfg.desktop.orb_color
         desktop_tbl["autostart"] = cfg.desktop.autostart
         desktop_tbl["hotkey"] = cfg.desktop.hotkey
+        desktop_tbl["orb_click_through"] = cfg.desktop.orb_click_through
+        desktop_tbl["conversation_screen"] = cfg.desktop.conversation_screen
 
         if "server" not in doc:
             doc.add("server", tomlkit.table())

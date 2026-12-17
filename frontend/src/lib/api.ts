@@ -1270,6 +1270,26 @@ export async function setConversationScreen(screen: boolean): Promise<boolean> {
   return Boolean(body.screen);
 }
 
+/** Honest session cost — real telemetry only (no default rate card). */
+export interface WalmaiSavings {
+  session: { calls: number; tokens: number; energy_joules: number };
+  local: {
+    engines: Array<{ engine: string; calls: number; tokens: number; energy_joules: number; throughput_tok_s: number }>;
+    api_cost_usd: number;
+  };
+  cloud: {
+    engines: Array<{ engine: string; calls: number; tokens: number; energy_joules: number; throughput_tok_s: number }>;
+    calls: number;
+  };
+  models: Array<{ model: string; calls: number; tokens: number }>;
+}
+
+export async function fetchWalmaiSavings(): Promise<WalmaiSavings> {
+  const res = await apiFetch('/v1/walmai/savings');
+  if (!res.ok) throw new Error(`Savings fetch failed: ${res.status}`);
+  return res.json();
+}
+
 export interface VoiceEngines {
   tts_backend: string;
   stt_backend: string;

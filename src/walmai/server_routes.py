@@ -26,10 +26,11 @@ import re
 import time
 import uuid
 
-from fastapi import APIRouter, File, Response, UploadFile, WebSocket
+from fastapi import APIRouter, File, Request, Response, UploadFile, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
+from typing import Any
 
 from walmai import __version__, branding, voice
 
@@ -678,6 +679,80 @@ def conversation_screen_set(body: ConversationScreenBody) -> JSONResponse:
     cfg.desktop.conversation_screen = bool(body.screen)
     wconfig.save_config(cfg)
     return JSONResponse({"ok": True, "screen": cfg.desktop.conversation_screen})
+
+
+# ---------------------------------------------------------------------------
+# Honest session cost — real telemetry only, no default rate card
+# ---------------------------------------------------------------------------
+
+# Engines that bill money. Everything else (llamacpp, ollama, gemma_cpp,
+# apple_fm, ...) runs on the user's own hardware: $0 API, measured energy.
+_CLOUD_ENGINES = ("cloud", "openai", "anthropic", "gemini", "openrouter", "litellm", "nim")
+
+
+def _engine_row(e: Any) -> dict[str, Any]:
+    return {
+        "engine": e.engine,
+        "calls": e.call_count,
+        "tokens": e.total_tokens,
+        "energy_joules": e.total_energy_joules,
+        "throughput_tok_s": round(e.avg_throughput_tok_per_sec, 2),
+    }
+
+
+@router.get("/savings")
+def walmai_savings(request: Request) -> JSONResponse:
+    """What this session ACTUALLY cost — the honest replacement for the
+    default-provider rows in OpenJarvis's /v1/savings.
+
+    OpenJarvis computes hypothetical costs against a hardcoded fixture rate
+    card (GPT-5.6 Sol / Claude Fable 5 / Gemini 3.1 Pro). This route reports
+    only real data: per-engine call/token counts from the session telemetry,
+    measured energy (NVML-backed), $0 API cost for local inference, and the
+    actual cloud engines called when the session really used them.
+    """
+    from openjarvis.core.config import DEFAULT_CONFIG_DIR
+    from openjarvis.telemetry.aggregator import TelemetryAggregator
+
+    db_path = DEFAULT_CONFIG_DIR / "telemetry.db"
+    if not db_path.exists():
+        return JSONResponse(
+            {
+                "session": {"calls": 0, "tokens": 0, "energy_joules": 0.0},
+                "local": {"engines": [], "api_cost_usd": 0.0},
+                "cloud": {"engines": [], "calls": 0},
+                "models": [],
+            }
+        )
+    session_start = getattr(request.app.state, "session_start", None)
+    agg = TelemetryAggregator(db_path)
+    try:
+        s = agg.summary(since=session_start, current_methodology_only=True)
+    finally:
+        agg.close()
+    local = [e for e in s.per_engine if e.engine not in _CLOUD_ENGINES]
+    cloud = [e for e in s.per_engine if e.engine in _CLOUD_ENGINES]
+    return JSONResponse(
+        {
+            "session": {
+                "calls": s.total_calls,
+                "tokens": s.total_tokens,
+                "energy_joules": s.total_energy_joules,
+            },
+            "local": {
+                "engines": [_engine_row(e) for e in local],
+                "api_cost_usd": 0.0,  # local inference has no API bill — a fact
+            },
+            "cloud": {
+                "engines": [_engine_row(e) for e in cloud],
+                "calls": sum(e.call_count for e in cloud),
+            },
+            "models": [
+                {"model": m.model_id, "calls": m.call_count, "tokens": m.total_tokens}
+                for m in s.per_model
+            ],
+        }
+    )
 
 
 # ---------------------------------------------------------------------------

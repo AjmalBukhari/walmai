@@ -3,6 +3,21 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.13.1] — 2026-12-17
+
+### Fixed
+- **Cost Comparison panel now shows real data only.** The right-panel
+  "Cost Comparison" in a new conversation displayed OpenJarvis's hardcoded
+  fixture rate card (GPT-5.6 Sol / Claude Fable 5 / Gemini 3.1 Pro) with
+  invented costs — nothing the user ever called. Replaced with
+  `GET /v1/walmai/savings`: per-engine call/token counts from this session's
+  real telemetry, measured energy (kJ), $0 API cost for local inference,
+  and cloud rows only when the session actually called cloud engines.
+  Fixture providers can never leak in (pytest asserts it).
+- **Config persistence gap**: `desktop.orb_click_through` and
+  `desktop.conversation_screen` were missing from load/save/default
+  document — settings silently reverted on every save. Now persisted.
+
 ## [0.13.0] — 2026-12-17
 
 ### Added
