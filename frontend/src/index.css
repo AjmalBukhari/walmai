@@ -786,3 +786,32 @@
   background: var(--color-accent);
   text-decoration: none;
 }
+
+/*
+ * WalmAI SVG orb (v0.14.1 redesign) — the two self-contained infinite loops.
+ * Continuous state-driven rotation is NOT here: a single rAF loop in AIOrb.tsx
+ * integrates it and writes CSS custom properties, so speed changes are smooth
+ * (no animation restarts). Twinkle + dash-march are fixed-cycle loops, so CSS
+ * keyframes are the cheapest correct tool (motion-skill guidance).
+ */
+@keyframes waorb-twinkle {
+  0%, 100% { opacity: 0.12; }
+  50%      { opacity: 0.9; }
+}
+.waorb-tw {
+  animation: waorb-twinkle 2.8s ease-in-out infinite;
+}
+
+@keyframes waorb-dash {
+  to { stroke-dashoffset: -100; } /* dash period is 10 — seamless wrap */
+}
+.waorb-dash {
+  animation: waorb-dash 6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waorb-tw,
+  .waorb-dash {
+    animation: none;
+  }
+}

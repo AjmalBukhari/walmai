@@ -86,6 +86,88 @@ def test_apply_engine_to_app_swaps_state():
 # ---------------------------------------------------------------------------
 
 
+def test_upgrade_http_scheme_strict(monkeypatch):
+    """http->https is followed ONLY when the server's own redirect keeps
+    host+path (nginx TLS enforcement). www aliases, dead hosts and https
+    inputs are left untouched."""
+    import httpx
+
+    from walmai import engine_resolve
+
+    class FakeResp:
+        def __init__(self, url):
+            self.url = url
+
+    probed: list[str] = []
+
+    def fake_get(url, **kw):
+        probed.append(url)
+        if url == "http://redirecting.example":
+            return FakeResp("https://redirecting.example/")
+        if url == "http://alias.example":
+            return FakeResp("https://www.alias.example/")
+        if url == "http://down.example":
+            raise httpx.ConnectError("nope")
+        return FakeResp(url)
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert engine_resolve._upgrade_http_scheme("http://redirecting.example") == "https://redirecting.example"
+    assert engine_resolve._upgrade_http_scheme("http://alias.example") == "http://alias.example"
+    assert engine_resolve._upgrade_http_scheme("http://down.example") == "http://down.example"
+    # https input: never probed, never touched
+    assert engine_resolve._upgrade_http_scheme("https://secure.example") == "https://secure.example"
+    assert "https://secure.example" not in probed
+
+
+def test_models_route_lists_running_engine_models():
+    """GET /inference/models — the Settings model dropdown's auto-fetch
+    source: whatever the RUNNING engine serves (deduped/sorted) + the
+    active model, which the UI selects by default."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai.automation_routes import router
+
+    class FakeEngine:
+        def list_models(self):
+            return ["b-model", "a-model", "a-model"]
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = FakeEngine()
+    app.state.engine_name = "llamacpp"
+    app.state.model = "a-model"
+    app.state.bus = None
+    app.state.agent = None
+
+    with TestClient(app) as c:
+        r = c.get("/v1/walmai/inference/models")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is True
+    assert d["engine"] == "llamacpp"
+    assert d["active_model"] == "a-model"
+    assert d["models"] == ["a-model", "b-model"]  # sorted + deduped
+
+
+def test_models_route_without_engine_is_honest():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai.automation_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = None
+
+    with TestClient(app) as c:
+        r = c.get("/v1/walmai/inference/models")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is False
+    assert d["models"] == []
+
+
 def test_provider_routes_active_field_and_failed_apply_keeps_engine():
     """GET reports the RUNNING engine; a POST for a dead provider is saved
     honestly (applied=false + reason) and leaves the live engine untouched."""

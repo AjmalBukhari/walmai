@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, PlugZap, Save, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { fetchProvider, setProvider, testProvider, type ProviderTestResult } from '../lib/automation';
+import { fetchLiveModels, fetchProvider, setProvider, testProvider, type ProviderTestResult } from '../lib/automation';
 
 interface ProviderSpec {
   id: string;
@@ -153,6 +153,9 @@ export function InferenceProviderPanel() {
   const [loaded, setLoaded] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
+  const [models, setModels] = useState<string[]>([]);
+  const [modelsHint, setModelsHint] = useState('');
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -173,6 +176,63 @@ export function InferenceProviderPanel() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // ---- Model dropdown: auto-fetch ---------------------------------------
+  // Selection priority: the saved/typed model (if the provider really
+  // serves it) → the currently ACTIVE model (the default) → first model.
+  const applyModels = useCallback((list: string[], activeModel?: string) => {
+    setModels(list);
+    setModelVal((prev) => {
+      if (prev && list.includes(prev)) return prev;
+      if (activeModel && list.includes(activeModel)) return activeModel;
+      return list[0] ?? '';
+    });
+  }, []);
+
+  const fetchModels = useCallback(
+    async (prov: string) => {
+      setFetchingModels(true);
+      setModelsHint('');
+      try {
+        const live = await fetchLiveModels();
+        const provIsCloud = CLOUD_PROVIDERS.some((p) => p.id === prov);
+        const matches =
+          !prov || !live.engine || prov === live.engine || (provIsCloud && live.engine === 'cloud');
+        if (live.ok && live.models.length > 0 && matches) {
+          applyModels(live.models, live.active_model);
+          return;
+        }
+        if (!prov) {
+          setModels(live.models);
+          if (live.models.length === 0) {
+            setModelsHint('No models from the running engine — start it, or pick a provider.');
+          }
+          return;
+        }
+        // Picked provider is not the running engine — ask IT directly (the
+        // test route falls back to the stored key for the stored provider).
+        const t = await testProvider({ provider: prov, base_url: baseUrl.trim(), api_key: '' });
+        if (t.ok && (t.models?.length ?? 0) > 0) {
+          applyModels(t.models as string[], undefined);
+        } else {
+          setModels([]);
+          setModelsHint(t.error || 'No models listed — start the provider or check its URL/key.');
+        }
+      } catch {
+        setModels([]);
+        setModelsHint('Could not fetch models — is the WalmAI server running?');
+      } finally {
+        setFetchingModels(false);
+      }
+    },
+    [baseUrl, applyModels],
+  );
+
+  // Auto-fetch whenever the panel loads or the provider selection changes.
+  useEffect(() => {
+    if (!loaded) return;
+    void fetchModels(provider);
+  }, [loaded, provider, fetchModels]);
 
   const spec = useMemo<ProviderSpec | null>(() => {
     if (!provider) return null;
@@ -199,6 +259,7 @@ export function InferenceProviderPanel() {
         toast.warning('Saved, not applied yet');
       }
       await refresh();
+      void fetchModels(provider.trim());
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Save failed');
       toast.error(err instanceof Error ? err.message : 'Save failed');
@@ -221,6 +282,7 @@ export function InferenceProviderPanel() {
       );
       toast.success(res.applied ? 'Auto-discovery applied' : 'Provider cleared');
       await refresh();
+      void fetchModels('');
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Clear failed');
       toast.error(err instanceof Error ? err.message : 'Clear failed');
@@ -329,24 +391,46 @@ export function InferenceProviderPanel() {
               />
             </div>
           )}
-          <div className="flex items-center justify-between gap-3 py-3" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
-            <div className="min-w-0">
-              <div className="text-sm" style={{ color: 'var(--color-text)' }}>Model</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-                {spec.modelPlaceholder || 'The exact model id you want served.'}
-              </div>
-            </div>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => { setModelVal(e.target.value); setMsg(''); }}
-              placeholder={spec.modelPlaceholder || 'empty = engine default'}
-              style={inputStyle}
-              autoComplete="off"
-            />
-          </div>
         </>
       )}
+
+      {/* Model — auto-fetched dropdown, always visible (even in auto-discover
+          mode it shows the live engine's models; the active one is the
+          default selection). */}
+      <div className="flex items-center justify-between gap-3 py-3" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
+        <div className="min-w-0">
+          <div className="text-sm" style={{ color: 'var(--color-text)' }}>Model</div>
+          <div
+            className="text-xs mt-0.5"
+            style={{ color: modelsHint ? 'var(--color-warning, #b87a1e)' : 'var(--color-text-tertiary)' }}
+          >
+            {fetchingModels
+              ? 'Fetching models…'
+              : modelsHint ||
+                (models.length
+                  ? `${models.length} model(s) available — the active one is selected by default.`
+                  : 'No models yet — pick a provider or test the connection.')}
+          </div>
+        </div>
+        <select
+          value={model}
+          onChange={(e) => {
+            setModelVal(e.target.value);
+            setMsg('');
+          }}
+          disabled={models.length === 0 && !model}
+          style={{ ...inputStyle, cursor: models.length ? 'pointer' : 'default', opacity: models.length === 0 ? 0.5 : 1 }}
+          aria-label="Model"
+        >
+          {models.length === 0 && <option value="">{model || '— no models fetched —'}</option>}
+          {model && !models.includes(model) && <option value={model}>{model} (current)</option>}
+          {models.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
 
       <div className="flex items-center justify-between gap-3 py-3">
         <div className="text-xs min-w-0" style={{ color: testResult ? (testResult.ok ? 'var(--color-success)' : 'var(--color-error)') : 'var(--color-text-tertiary)' }}>

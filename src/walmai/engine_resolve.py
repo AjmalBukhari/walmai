@@ -31,6 +31,28 @@ _CLOUD_ENV_KEYS = {
 }
 
 
+def _upgrade_http_scheme(base: str) -> str:
+    """Follow the server's OWN http->https redirect (nginx TLS enforcement).
+
+    Strict: upgrade only when the redirect target keeps host+path and merely
+    changes the scheme to https. www aliases, docs redirects, timeouts and
+    anything else leave the URL untouched — the caller stays honest.
+    """
+    if not base.startswith("http://"):
+        return base
+    try:
+        import httpx
+
+        r = httpx.get(base, timeout=5, follow_redirects=True)
+        final = str(r.url).rstrip("/")
+        original = base.rstrip("/")
+        if final.startswith("https://") and final[len("https://"):] == original[len("http://"):]:
+            return final
+    except Exception:
+        pass
+    return base
+
+
 def build_engine(wcfg: Any, oj_config: Any = None) -> tuple[str, Any, str] | None:
     """Resolve and construct ``(engine_name, engine, model)`` from WalmAI config.
 
@@ -90,9 +112,13 @@ def build_engine(wcfg: Any, oj_config: Any = None) -> tuple[str, Any, str] | Non
             from openjarvis.engine._discovery import _HOST_MAP
             from openjarvis.engine.openai_compat_engines import normalize_openai_base_url
 
+            # The server's own 301 (http->https enforcement) is its canonical
+            # URL — health probes and chat calls must use it, or every request
+            # dies on the redirect the engine client does not follow.
+            canonical = _upgrade_http_scheme(inference.base_url.strip())
             host_attr = _HOST_MAP.get(engine_key)
             if host_attr:
-                setattr(oj_config.engine, host_attr, normalize_openai_base_url(inference.base_url))
+                setattr(oj_config.engine, host_attr, normalize_openai_base_url(canonical))
         except Exception:
             pass  # config shape unexpected; WalmAI config still records the choice
 

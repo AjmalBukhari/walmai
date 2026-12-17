@@ -1,16 +1,22 @@
-"""The WalmAI overlay circle — Ultron's orb, ported.
+"""The WalmAI overlay circle — the "reactor core" orb, v0.14.1 redesign.
 
-A churning web of nodes on a sphere, each wired to its nearest neighbours,
-with synapses firing along the strands, a white-hot core and a soft haze —
-pre-rendered as a seamless loop, exactly like OpenUltron's floating orb
-(`ultron_desktop.py`). The AI's name sits under the orb.
+A layered vector-style orb, pre-rendered as a seamless loop: a gauge tick
+ring, a dashed orbit, twin tilted ellipse orbits, a scanning iris arc, two
+counter-rotating satellites, twinkling sparks and a white-hot breathing
+core — the same design language as the frontend's SVG orb (AIOrb.tsx), so
+the floating mini overlay and the app always show ONE orb.
 
 States drive the colour and intensity:
-  idle      — dim ember, slow turn
-  hearing   — the web churns harder, more sparks
+  idle      — dim, slow turn
+  hearing   — brighter, faster scan, double orbit speed
   thinking  — amber, fastest churn
-  speaking  — bright red
+  speaking  — bright
   paused/error/starting — muted
+
+Transparency: frames are composited over the window key colour through a
+smooth luminance ramp, so faint background pixels dissolve INTO the key
+colour — no black box, no hard edge around the orb (the old near-black
+threshold left mid-dark haze pixels visible as a black rectangle).
 
 Click = open the app. Drag = move. Right-click = menu. Esc = hide.
 """
@@ -22,8 +28,6 @@ import threading
 import time
 
 import numpy as np
-
-_MESH: dict = {}
 
 # Ultron's state colours, verbatim — the orb *is* Ultron's circle. These are
 # the DEFAULTS; the live orb derives its state colours from the configured
@@ -84,127 +88,152 @@ def theme_colors(base: tuple[int, int, int]) -> dict[str, tuple[int, int, int]]:
     }
 
 
-def _mesh(shell: int = 260, inner: int = 80, links: int = 3):
-    """Nodes on and inside a sphere, each wired to its nearest neighbours."""
-    if not _MESH:
-        rng = np.random.default_rng(7)
-        i = np.arange(shell)
-        y = 1 - i / (shell - 1) * 2
-        ring = np.sqrt(1 - y * y)
-        a = np.pi * (3 - np.sqrt(5)) * i
-        shell_pts = np.stack([np.cos(a) * ring, y, np.sin(a) * ring], 1) * rng.uniform(
-            0.72, 1.04, (shell, 1)
-        )
-        d = rng.normal(size=(inner, 3))
-        inner_pts = (
-            d
-            / np.linalg.norm(d, axis=1, keepdims=True)
-            * (0.08 + rng.random((inner, 1)) ** 0.7 * 0.6)
-        )
-        pts = np.concatenate([shell_pts, inner_pts]).astype(np.float32)
-        dist = ((pts[:, None] - pts[None]) ** 2).sum(-1)
-        np.fill_diagonal(dist, 9)
-        near = np.argsort(dist, 1)[:, :links]
-        edges = np.array(
-            sorted({(min(a, b), max(a, b)) for a, row in enumerate(near) for b in row})
-        )
-        _MESH.update(
-            pts=pts,
-            edges=edges,
-            seed=rng.random(len(pts)).astype(np.float32) * 6.283,
-            sparks=np.stack([rng.integers(0, len(edges), 40), rng.random(40)], 1),
-        )
-    return _MESH
-
-
 def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
-    """The orb as *n* seamlessly looping frames (one full turn over n)."""
+    """The orb as *n* seamlessly looping frames (one full loop over n).
+
+    Every time-varying term completes an INTEGER number of its pattern's
+    periods per loop (tick ring: 60°, a multiple of its 60° major-tick
+    period; dashed ring: -30°, a multiple of its 10° dash period; iris arc
+    and satellites: whole revolutions; sparks/core: whole sine cycles), so
+    the last frame wraps into the first with no visible jump.
+    """
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-    m = _mesh()
-    pts, edges, seed, sparks = m["pts"], m["edges"], m["seed"], m["sparks"]
     big = size * 3
     c = big / 2
+    u = big / 200.0  # the SVG design is a 200x200 viewBox — same units here
     col = np.array(rgb, np.float32)
-    hot = np.array([255, 200, 170], np.float32)
+
+    def shade(v: float) -> tuple[int, int, int]:
+        return tuple(int(x) for x in np.clip(col * v, 0, 255))
+
+    # Stable spark positions: golden-angle shell (same formula as AIOrb.tsx).
+    sparks = [
+        (
+            c + np.cos(i * 2.399963 - np.pi / 2) * (58 + (i % 3) * 7) * u,
+            c + np.sin(i * 2.399963 - np.pi / 2) * (58 + (i % 3) * 7) * u,
+            (1 + (i % 3) * 0.45) * u,
+            i,
+        )
+        for i in range(8)
+    ]
+
     frames = []
     for i in range(n):
         th = 2 * np.pi * i / n
-        R = big * 0.30 * (1 + 0.10 * np.sin(th) + (0.06 if active else 0))
-        px, py, pz = pts[:, 0], pts[:, 1], pts[:, 2]
-        k = (
-            1
-            + 0.2 * np.sin(px * 5.2 + th) * np.cos(py * 4.1 - th)
-            + 0.13 * np.sin(pz * 6.3 + py * 2 + 2 * th)
-            + (0.08 * np.sin(4 * th + seed * 3) if active else 0)
-        )
-        sw = th + 0.7 * np.sin(th + py * 2.4)
-        x0, y0, z0 = px * k, py * k, pz * k
-        x1 = x0 * np.cos(sw) + z0 * np.sin(sw)
-        z1 = -x0 * np.sin(sw) + z0 * np.cos(sw)
-        y2 = y0 * np.cos(0.35) - z1 * np.sin(0.35)
-        z2 = y0 * np.sin(0.35) + z1 * np.cos(0.35)
-        p = 3.2 / (3.2 - z2)
-        X, Y = c + x1 * R * p, c + y2 * R * p
         img = Image.new("RGB", (big, big), (0, 0, 0))
+
         d = ImageDraw.Draw(img)
-        order = np.argsort(z2[edges].mean(1))
-        for a, b in edges[order]:
-            depth = (z2[a] + z2[b]) / 4 + 0.5
-            bend = 0.3 * np.sin(seed[a] * 5 + seed[b] + th)
-            mx = (X[a] + X[b]) / 2 - (Y[b] - Y[a]) * bend
-            my = (Y[a] + Y[b]) / 2 + (X[b] - X[a]) * bend
-            u = np.linspace(0, 1, 5)
-            cx = (1 - u) ** 2 * X[a] + 2 * (1 - u) * u * mx + u ** 2 * X[b]
-            cy = (1 - u) ** 2 * Y[a] + 2 * (1 - u) * u * my + u ** 2 * Y[b]
-            shade = col * (0.25 + 0.6 * depth) + hot * 0.25 * depth ** 3
-            d.line(list(zip(cx, cy)), fill=tuple(np.clip(shade, 0, 255).astype(int)), width=1)
-        count = 40 if active else 14
-        for e, off in sparks[:count]:
-            a, b = edges[int(e)]
-            u = (off + i / n * (3 if active else 1)) % 1
-            t0 = max(0.0, u - 0.6)
+
+        # -- Gauge tick ring: 72 ticks, major every 6th.
+        tick_off = th / 6  # 60° per loop == exactly one major-tick period
+        for k in range(72):
+            a = k / 72 * 2 * np.pi - np.pi / 2 + tick_off
+            major = k % 6 == 0
+            r1 = (79 if major else 83.5) * u
+            r2 = (89.5 if major else 87.5) * u
             d.line(
                 [
-                    (X[a] + (X[b] - X[a]) * t0, Y[a] + (Y[b] - Y[a]) * t0),
-                    (X[a] + (X[b] - X[a]) * u, Y[a] + (Y[b] - Y[a]) * u),
+                    (c + np.cos(a) * r1, c + np.sin(a) * r1),
+                    (c + np.cos(a) * r2, c + np.sin(a) * r2),
                 ],
-                fill=(255, 170, 140),
-                width=2,
+                fill=shade(0.75) if major else shade(0.38),
+                width=max(1, round((1.6 if major else 1.0) * u * 0.7)),
             )
-            hx, hy = X[a] + (X[b] - X[a]) * u, Y[a] + (Y[b] - Y[a]) * u
-            d.ellipse((hx - 2.5, hy - 2.5, hx + 2.5, hy + 2.5), fill=(255, 240, 230))
-        glow = img.filter(ImageFilter.GaussianBlur(big * 0.02))
-        img = ImageChops.add(ImageChops.add(img, glow), glow)
-        core = Image.new("RGB", (big, big), (0, 0, 0))
-        r = float(big * (0.07 + 0.015 * np.sin(2 * th) + (0.03 if active else 0)))
-        ImageDraw.Draw(core).ellipse((c - r, c - r, c + r, c + r), fill=(255, 230, 215))
-        img = ImageChops.add(img, core.filter(ImageFilter.GaussianBlur(r * 0.8)))
-        haze = Image.new("RGB", (big, big), (0, 0, 0))
-        hr = big * 0.4
-        ImageDraw.Draw(haze).ellipse(
-            (c - hr, c - hr, c + hr, c + hr), fill=tuple(int(v * 0.35) for v in rgb)
+
+        # -- Dashed orbit ring: 36 dashes, counter-rotating.
+        dash_off = -th / 12  # -30° per loop == three dash periods
+        step = 2 * np.pi / 36
+        r_dash = 74 * u
+        for k in range(36):
+            a0 = np.degrees(k * step + dash_off)
+            d.arc(
+                [c - r_dash, c - r_dash, c + r_dash, c + r_dash],
+                a0,
+                a0 + np.degrees(step * 0.42),
+                fill=shade(0.55),
+                width=max(1, round(u)),
+            )
+
+        # -- Twin tilted ellipse orbits (static atom silhouette).
+        for tilt, v in ((-22, 0.32), (22, 0.26)):
+            layer = Image.new("RGB", (big, big), (0, 0, 0))
+            rx, ry = 62 * u, 21 * u
+            ImageDraw.Draw(layer).ellipse(
+                (c - rx, c - ry, c + rx, c + ry),
+                outline=shade(v),
+                width=max(1, round(u * 0.7)),
+            )
+            img = ImageChops.add(img, layer.rotate(tilt, resample=Image.BICUBIC))
+            d = ImageDraw.Draw(img)
+
+        # -- Scanning iris arc: one revolution per loop, two when active.
+        rev = 2 if active else 1
+        ir = 47 * u
+        a0 = np.degrees(rev * th) - 90
+        d.arc(
+            [c - ir, c - ir, c + ir, c + ir],
+            a0,
+            a0 + 89,
+            fill=shade(0.95),
+            width=max(2, round(2.0 * u)),
         )
-        img = ImageChops.add(img, haze.filter(ImageFilter.GaussianBlur(big * 0.12)))
-        arr = np.array(img)
-        img = Image.fromarray(arr, "RGB")
-        out = img.convert("RGBA")
-        alpha = img.convert("L").point(lambda v: 0 if v < 8 else min(255, int(v * 1.7)))
-        out.putalpha(alpha)
-        small = out.resize((size, size), Image.LANCZOS)
-        # Transparency, done the robust Windows way: tkinter's canvas does not
-        # reliably honour the PhotoImage alpha channel, but ``-transparentcolor``
-        # matches an EXACT colour. Map every near-black background pixel to the
-        # key colour so the area around the orb is truly see-through (no black
-        # box), while the bright web/core/haze keep their own colours.
-        # NOTE: this must run AFTER the LANCZOS resize — resampling blends and
-        # re-rounds pixels, which would shift exact key pixels back to (0,0,0).
-        sarr = np.array(small)
-        near_black = sarr[:, :, :3].max(axis=2) < 8
-        sarr[near_black, 0] = KEY_RGB[0]
-        sarr[near_black, 1] = KEY_RGB[1]
-        sarr[near_black, 2] = KEY_RGB[2]
-        frames.append(Image.fromarray(sarr, "RGBA"))
+
+        # -- Breathing core: concentric discs form a radial gradient (bright
+        # white-hot centre, fast falloff), softly blurred so the steps melt
+        # into one glow. A flat dark disc would read as a black ball behind
+        # the orb — the falloff here is what makes it read as light.
+        breathe = 1 + (0.05 if active else 0.03) * np.sin(2 * th)
+        core = Image.new("RGB", (big, big), (0, 0, 0))
+        dc = ImageDraw.Draw(core)
+        for rr, v in ((30, 0.10), (24, 0.22), (18, 0.42), (13, 0.68), (9, 0.92)):
+            r = rr * u * breathe
+            dc.ellipse((c - r, c - r, c + r, c + r), fill=shade(v))
+        r = 6 * u * breathe
+        dc.ellipse((c - r, c - r, c + r, c + r), fill=(255, 244, 236))
+        r = 3 * u * breathe
+        dc.ellipse((c - r, c - r, c + r, c + r), fill=(255, 255, 255))
+        img = ImageChops.add(img, core.filter(ImageFilter.GaussianBlur(float(3 * u))))
+        d = ImageDraw.Draw(img)
+
+        # -- Satellites on circular orbits, counter-rotating.
+        r_sat = 84 * u
+        for ang, rr, v in (
+            (rev * th + 0.6, 2.6 * u, 0.9),
+            (-rev * th + 0.6 + np.pi * 0.8, 2.0 * u, 0.7),
+        ):
+            x = c + np.cos(ang - np.pi / 2) * r_sat
+            y = c + np.sin(ang - np.pi / 2) * r_sat
+            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=shade(v))
+
+        # -- Twinkling sparks: whole sine cycles per loop.
+        for x, y, sr, k in sparks:
+            tw = 0.12 + 0.78 * (0.5 + 0.5 * np.sin(k * 1.7 + (2 + k % 3) * th))
+            w = int(np.clip(255 * tw, 0, 255))
+            d.ellipse((x - sr, y - sr, x + sr, y + sr), fill=(w, w, w))
+
+        # -- Downscale, then composite over the window key colour through a
+        # smooth luminance ramp: faint background pixels dissolve INTO the
+        # key colour (which -transparentcolor removes exactly), bright orb
+        # pixels keep their colour. No black box, no hard edge.
+        small = img.resize((size, size), Image.LANCZOS)
+        sarr = np.array(small, np.float32)
+        lum = sarr.max(axis=2)
+        # Below lo -> EXACTLY the key colour (truly see-through); above hi ->
+        # untouched; between -> smoothstep ramp so the glow edge dissolves
+        # instead of ending in a hard (black) boundary.
+        lo, hi = 10.0, 36.0
+        alpha = np.clip((lum - lo) / (hi - lo), 0.0, 1.0)
+        alpha = alpha * alpha * (3.0 - 2.0 * alpha)  # smoothstep
+        key = np.array(KEY_RGB, np.float32)
+        out = key[None, None, :] * (1.0 - alpha[..., None]) + sarr * alpha[..., None]
+        out = np.dstack(
+            [
+                np.clip(np.rint(out), 0, 255).astype(np.uint8),
+                np.full((size, size), 255, np.uint8),
+            ]
+        )
+        frames.append(Image.fromarray(out, "RGBA"))
     return frames
 
 

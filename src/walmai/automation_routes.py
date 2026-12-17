@@ -625,7 +625,12 @@ class ProviderBody(BaseModel):
 # variable. The mapping + engine builder live in engine_resolve so server
 # startup and live provider switching (Save & apply) share one source of
 # truth. Re-exported here for existing imports.
-from walmai.engine_resolve import _CLOUD_ENV_KEYS, apply_engine_to_app, build_engine  # noqa: E402
+from walmai.engine_resolve import (  # noqa: E402
+    _CLOUD_ENV_KEYS,
+    _upgrade_http_scheme,
+    apply_engine_to_app,
+    build_engine,
+)
 
 # Default endpoints per known provider — the Test button uses these when the
 # user has not typed a URL. Real addresses of the real services/engines.
@@ -707,7 +712,10 @@ def set_provider(body: ProviderBody, request: Request) -> JSONResponse:
     provider = body.provider.strip().lower()
     cfg.inference.provider = provider
     cfg.inference.model = body.model.strip()
-    cfg.inference.base_url = body.base_url.strip().rstrip("/")
+    # When the server itself 301-redirects http -> https, store its canonical
+    # URL — the engine client does not follow redirects, and the field shows
+    # the stored value after refresh (visible, never a silent swap).
+    cfg.inference.base_url = _upgrade_http_scheme(body.base_url.strip().rstrip("/"))
     if body.api_key.strip():
         cfg.inference.api_key = body.api_key.strip()
     elif not provider:
@@ -763,6 +771,34 @@ def set_provider(body: ProviderBody, request: Request) -> JSONResponse:
     )
 
 
+@router.get("/inference/models")
+def list_served_models(request: Request) -> JSONResponse:
+    """Models the RUNNING engine actually serves — the Settings model
+    dropdown's auto-fetch source.
+
+    ``active_model`` is what the server uses right now (the UI's default
+    selection). When the picked provider is NOT the running engine, the
+    panel falls back to POST /inference/test, which lists models from
+    wherever the user pointed it.
+    """
+    state = getattr(request.app, "state", None)
+    engine = getattr(state, "engine", None)
+    models: list[str] = []
+    if engine is not None:
+        try:
+            models = sorted(set(engine.list_models() or []))
+        except Exception:
+            models = []
+    return JSONResponse(
+        {
+            "ok": engine is not None,
+            "engine": str(getattr(state, "engine_name", "") or ""),
+            "active_model": str(getattr(state, "model", "") or ""),
+            "models": models,
+        }
+    )
+
+
 class ProviderTestBody(BaseModel):
     provider: str = Field(default="", max_length=120)
     base_url: str = Field(default="", max_length=500)
@@ -791,6 +827,14 @@ def test_provider(body: ProviderTestBody) -> JSONResponse:
     if not re.match(r"^https?://", base):
         base = "http://" + base
     key = body.api_key.strip()
+    if not key:
+        # Fall back to the stored credential ONLY for the stored provider —
+        # a stored key is never sent to a different provider's endpoint.
+        from walmai import config as wconfig
+
+        saved = wconfig.load_config().inference
+        if provider == (saved.provider or "").strip().lower():
+            key = saved.api_key
 
     if provider == "anthropic" and not key:
         return _err("Anthropic requires an API key (sk-ant-...).")
@@ -804,7 +848,7 @@ def test_provider(body: ProviderTestBody) -> JSONResponse:
     t0 = time.time()
     try:
         if provider == "ollama":
-            r = httpx.get(f"{base}/api/tags", timeout=15)
+            r = httpx.get(f"{base}/api/tags", timeout=15, follow_redirects=True)
             r.raise_for_status()
             models = [str(m.get("name", "")) for m in r.json().get("models", [])]
         elif provider == "anthropic":
@@ -812,11 +856,12 @@ def test_provider(body: ProviderTestBody) -> JSONResponse:
                 f"{base}/v1/models",
                 headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
                 timeout=15,
+                follow_redirects=True,
             )
             r.raise_for_status()
             models = [str(m.get("id", "")) for m in r.json().get("data", [])]
         elif provider == "gemini":
-            r = httpx.get(f"{base}/v1beta/models", params={"key": key}, timeout=15)
+            r = httpx.get(f"{base}/v1beta/models", params={"key": key}, timeout=15, follow_redirects=True)
             r.raise_for_status()
             models = [
                 str(m.get("name", "")).split("/", 1)[-1]
@@ -826,10 +871,10 @@ def test_provider(body: ProviderTestBody) -> JSONResponse:
             # OpenAI-compatible: openai, openrouter, llamacpp, lmstudio, vllm,
             # sglang, mlx, exo, nexa, uzu, lemonade, nim, litellm, afm, ...
             headers = {"Authorization": f"Bearer {key}"} if key else {}
-            r = httpx.get(f"{base}/models", headers=headers, timeout=15)
+            r = httpx.get(f"{base}/models", headers=headers, timeout=15, follow_redirects=True)
             if r.status_code == 404 and not base.rstrip("/").endswith("/v1"):
                 # Some servers only mount the OpenAI API under /v1 — retry there.
-                r = httpx.get(f"{base}/v1/models", headers=headers, timeout=15)
+                r = httpx.get(f"{base}/v1/models", headers=headers, timeout=15, follow_redirects=True)
             r.raise_for_status()
             data = r.json().get("data", r.json().get("models", []))
             models = [str(m.get("id", m.get("name", "")) if isinstance(m, dict) else m) for m in data]

@@ -59,7 +59,7 @@ $getEndpoints = @(
     '/v1/walmai/files', '/v1/walmai/skills', '/v1/walmai/schedules',
     '/v1/walmai/workflows', '/v1/walmai/workflows/runs', '/v1/walmai/teams',
     '/v1/walmai/teams/runs', '/v1/walmai/system/info', '/v1/walmai/system/audit',
-    '/v1/walmai/inference/provider', '/v1/walmai/browser/status',
+    '/v1/walmai/inference/provider', '/v1/walmai/inference/models', '/v1/walmai/browser/status',
     '/v1/walmai/vision/status', '/v1/walmai/conversation/status',
     '/v1/walmai/conversation/screen', '/v1/walmai/savings',
     '/v1/walmai/voice/engines', '/v1/walmai/hotkey',
@@ -93,10 +93,10 @@ Invoke-Check "system access upgrade: volume + media + window + power" {
     $pwr = Invoke-RestMethod "$base/v1/walmai/system/power" -Method Post -Body (@{ action = 'cancel_shutdown' } | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 30
     "volume=$($vol.volume) window='$($win.title)' media_ok=$($media.ok) power=$($pwr.result)"
 }
-Invoke-Check "POST /inference/provider round-trip" {
+Invoke-Check "POST /inference/provider round-trip (live apply)" {
     $before = Get-Json "$base/v1/walmai/inference/provider"
     $r = Get-Json "$base/v1/walmai/inference/provider" -Method Post -Body ($before | ConvertTo-Json)
-    "provider posted back ok"
+    "applied=$($r.applied) engine=$($r.active_engine) model=$($r.active_model)"
 }
 
 # ---------------------------------------------------------------- voice pipeline

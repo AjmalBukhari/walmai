@@ -658,7 +658,8 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   }, [refreshMemoryStatus, settings.apiUrl]);
 
   // WalmAI voice control: poll conversation/wake status while the Speech tab
-  // is open; engines + hotkey load once per open.
+  // is open; engines + hotkey load once per open. (Wake word & hotkey ALSO
+  // live under Identity — its own effect below polls them there.)
   useEffect(() => {
     if (category !== 'speech') return;
     let alive = true;
@@ -681,6 +682,29 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
     loadEngines();
     loadLive();
     const id = setInterval(loadLive, 2500);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [category]);
+
+  // Wake word & hotkey now live under Identity — load + poll their status there.
+  useEffect(() => {
+    if (category !== 'identity') return;
+    let alive = true;
+    fetchHotkey()
+      .then((h) => {
+        if (alive) {
+          setHotkeyState(h);
+          setHotkeyDraft((d) => d ?? h.combo);
+        }
+      })
+      .catch(() => undefined);
+    const loadWake = () => {
+      fetchWakeStatus().then((w) => { if (alive) setWake(w); }).catch(() => undefined);
+    };
+    loadWake();
+    const id = setInterval(loadWake, 2500);
     return () => {
       alive = false;
       clearInterval(id);
@@ -933,7 +957,79 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
 
             <div className="flex flex-col gap-4">
           {/* Identity */}
-          {category === 'identity' && <IdentityPanel />}
+          {category === 'identity' && (
+          <>
+          <IdentityPanel />
+
+          {/* Wake word & hotkey live here (moved from Speech, v0.14.1):
+              identity-level "how do I get your attention" controls. */}
+          <Section title="Wake word & hotkey">
+            <SettingRow
+              label="Offline wake word (openwakeword)"
+              description={
+                wake
+                  ? wake.listening
+                    ? `listening for “${wake.active_model}” · ${wake.detections} detection${wake.detections === 1 ? '' : 's'}${wake.error ? ` · ${wake.error}` : ''}`
+                    : wake.error
+                      ? `not listening: ${wake.error}`
+                      : wake.available
+                        ? 'installed — start to listen offline'
+                        : 'openwakeword not installed'
+                  : 'checking…'
+              }
+            >
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Wake-word model"
+                  value={wake?.active_model?.replace(/_v0\.1\.onnx$/, '') || 'alexa'}
+                  onChange={(e) => setWake((cur) => cur ? { ...cur, active_model: e.target.value } : cur)}
+                  disabled={wake?.listening || !wake?.available}
+                  className="text-xs px-2 py-1 rounded-lg outline-none cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                >
+                  {(wake?.models ?? ['alexa']).map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={wakeToggle}
+                  disabled={!wake?.available}
+                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+                  style={{ background: wake?.listening ? 'var(--color-danger, #e0763a)' : 'var(--color-accent)', color: '#fff' }}
+                >
+                  {wake?.listening ? 'Stop' : 'Start'}
+                </button>
+              </div>
+            </SettingRow>
+            <SettingRow
+              label="Global activate hotkey"
+              description={
+                hotkey
+                  ? `${hotkey.combo}${hotkey.running ? ' · listening in the API process' : ''} · default ${hotkey.default} · pynput syntax, e.g. <ctrl>+<alt>+f12`
+                  : 'checking…'
+              }
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  aria-label="Hotkey combo"
+                  value={hotkeyDraft ?? ''}
+                  onChange={(e) => setHotkeyDraft(e.target.value)}
+                  className="text-xs px-2 py-1 rounded-lg outline-none w-40 font-mono"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                />
+                <button
+                  onClick={saveHotkeyCombo}
+                  disabled={!hotkeyDraft?.trim() || hotkeyDraft.trim() === hotkey?.combo}
+                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
+                  style={{ background: 'var(--color-accent)', color: '#fff' }}
+                >
+                  Save
+                </button>
+              </div>
+            </SettingRow>
+          </Section>
+          </>
+          )}
 
           {/* Appearance */}
           {category === 'appearance' && (
@@ -1500,72 +1596,6 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
                 ))}
               </div>
             )}
-          </Section>
-
-          <Section title="Wake word & hotkey">
-            <SettingRow
-              label="Offline wake word (openwakeword)"
-              description={
-                wake
-                  ? wake.listening
-                    ? `listening for “${wake.active_model}” · ${wake.detections} detection${wake.detections === 1 ? '' : 's'}${wake.error ? ` · ${wake.error}` : ''}`
-                    : wake.error
-                      ? `not listening: ${wake.error}`
-                      : wake.available
-                        ? 'installed — start to listen offline'
-                        : 'openwakeword not installed'
-                  : 'checking…'
-              }
-            >
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Wake-word model"
-                  value={wake?.active_model?.replace(/_v0\.1\.onnx$/, '') || 'alexa'}
-                  onChange={(e) => setWake((cur) => cur ? { ...cur, active_model: e.target.value } : cur)}
-                  disabled={wake?.listening || !wake?.available}
-                  className="text-xs px-2 py-1 rounded-lg outline-none cursor-pointer disabled:opacity-50"
-                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-                >
-                  {(wake?.models ?? ['alexa']).map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
-                <button
-                  onClick={wakeToggle}
-                  disabled={!wake?.available}
-                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
-                  style={{ background: wake?.listening ? 'var(--color-danger, #e0763a)' : 'var(--color-accent)', color: '#fff' }}
-                >
-                  {wake?.listening ? 'Stop' : 'Start'}
-                </button>
-              </div>
-            </SettingRow>
-            <SettingRow
-              label="Global activate hotkey"
-              description={
-                hotkey
-                  ? `${hotkey.combo}${hotkey.running ? ' · listening in the API process' : ''} · default ${hotkey.default} · pynput syntax, e.g. <ctrl>+<alt>+f12`
-                  : 'checking…'
-              }
-            >
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label="Hotkey combo"
-                  value={hotkeyDraft ?? ''}
-                  onChange={(e) => setHotkeyDraft(e.target.value)}
-                  className="text-xs px-2 py-1 rounded-lg outline-none w-40 font-mono"
-                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
-                />
-                <button
-                  onClick={saveHotkeyCombo}
-                  disabled={!hotkeyDraft?.trim() || hotkeyDraft.trim() === hotkey?.combo}
-                  className="text-xs px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-40"
-                  style={{ background: 'var(--color-accent)', color: '#fff' }}
-                >
-                  Save
-                </button>
-              </div>
-            </SettingRow>
           </Section>
           </>
           )}

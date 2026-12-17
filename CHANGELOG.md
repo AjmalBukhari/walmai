@@ -3,6 +3,48 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.14.1] — 2026-12-17
+
+### Added
+- **Model field is now an auto-fetch dropdown** (Settings → Models & Keys):
+  `GET /v1/walmai/inference/models` reports whatever the RUNNING engine
+  serves (deduped/sorted) plus the active model; the dropdown defaults to
+  the saved model when the provider really serves it, else the active
+  model, else the first. When the picked provider is not the running
+  engine the panel asks THAT provider directly (test route). Out-of-list
+  values stay selectable as "(current)"; empty lists disable the field
+  with an honest hint. Re-fetches after save/apply/clear.
+- **Providers behind TLS-enforcing nginx now work**: the server's own
+  http→https redirect is followed strictly (same host+path only) before
+  the engine is built, and the canonical URL is what gets stored — the
+  engine client does not follow redirects, so this was a silent failure.
+
+### Changed
+- **The orb was redesigned everywhere** ("reactor core"): gauge tick ring,
+  dashed orbit, twin tilted ellipse orbits, scanning iris arc, two
+  counter-rotating satellites, twinkling sparks and a white-hot breathing
+  core. The frontend `AIOrb` is now **pure SVG** (no WebGL, no canvas):
+  transparent by construction, one rAF loop writing CSS custom properties
+  for state-driven rotation, CSS keyframes only for the two fixed-cycle
+  loops, and a static frame under `prefers-reduced-motion`. The desktop's
+  native mini overlay renders the same design language in PIL.
+- **Settings → Speech → "Wake word & hotkey" moved to Settings → Identity**
+  (identity-level attention controls), with its own status polling on the
+  Identity tab.
+- `three` / `@react-three/fiber` removed — nothing imports them any more.
+
+### Fixed
+- **Mini overlay black background gone**: Windows tkinter only removes
+  EXACT key-colour pixels, and the old renderer left ~40% of every frame
+  as near-black non-key haze (a black box around the orb). Frames are now
+  composited over the key colour through a smooth luminance ramp — faint
+  background dissolves into see-through, glow edges stay soft. Verified on
+  the live desktop (screen capture) and locked by `tests/test_orb_widget.py`.
+
+### Tests
+- pytest 230 (+4 orb-widget contract tests), vitest 124 (+SVG-orb and
+  wake-word-move suites), smoke sweep 60/60.
+
 ## [0.14.0] — 2026-12-17
 
 ### Added

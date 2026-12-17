@@ -25,6 +25,8 @@ describe('desktop cloud provider settings', () => {
     // One generic flow up top...
     expect(html).toContain('Inference provider');
     expect(html).toContain('Save &amp; apply');
+    // Model is an auto-fetch dropdown (always visible, even auto-discover).
+    expect(html).toContain('aria-label="Model"');
     // ...everything else collapsed behind Advanced (not rendered by default).
     expect(html).toContain('Advanced settings');
     expect(html).not.toContain('Model Defaults');

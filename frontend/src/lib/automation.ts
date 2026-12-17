@@ -461,6 +461,18 @@ export async function setProvider(input: {
   return jsonFetch('/v1/walmai/inference/provider', { method: 'POST', body: JSON.stringify(input) });
 }
 
+/** Models the RUNNING engine actually serves (model dropdown auto-fetch). */
+export interface LiveModels {
+  ok: boolean;
+  engine: string;
+  active_model: string;
+  models: string[];
+}
+
+export async function fetchLiveModels(): Promise<LiveModels> {
+  return jsonFetch('/v1/walmai/inference/models');
+}
+
 export interface ProviderTestResult {
   ok: boolean;
   provider?: string;
