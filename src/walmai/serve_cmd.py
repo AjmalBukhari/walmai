@@ -29,6 +29,48 @@ def _port_open(port: int, host: str = "127.0.0.1") -> bool:
         return False
 
 
+def frontend_dist() -> Path | None:
+    """Directory holding the built HUD (``frontend/dist``), or None.
+
+    Resolves for both a source checkout and a PyInstaller-frozen build: the
+    frozen bundle carries the UI under ``_MEIPASS/frontend/dist`` (onefile temp
+    extract or onedir ``_internal``), while a checkout uses ``<repo>/frontend/
+    dist``. When None, the server runs API-only (the dev flow serves the UI
+    through the Vite server instead).
+    """
+    if getattr(sys, "frozen", False):
+        bases = [Path(getattr(sys, "_MEIPASS", ""))] if getattr(sys, "_MEIPASS", None) else []
+        bases.append(Path(sys.executable).resolve().parent)
+        for base in bases:
+            for cand in (base / "frontend" / "dist", base / "_internal" / "frontend" / "dist"):
+                if (cand / "index.html").is_file():
+                    return cand
+        return None
+    root = Path(__file__).resolve().parents[2]
+    cand = root / "frontend" / "dist"
+    return cand if (cand / "index.html").is_file() else None
+
+
+def mount_frontend(app) -> bool:
+    """Serve the built HUD from the API server itself (production / frozen).
+
+    Mounted LAST so every API router (``/v1/*``, ``/api/*``, ``/health``) and
+    the FastAPI docs win the match; anything else falls through to the static
+    UI. Returns True when a UI was mounted. No-op (False) when ``dist`` is
+    absent — the dev flow serves the UI through Vite on its own port.
+    """
+    dist = frontend_dist()
+    if dist is None:
+        return False
+    try:
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="walmai-hud")
+        return True
+    except Exception:
+        return False
+
+
 def _find_free_port(first: int, host: str = "127.0.0.1") -> int:
     for port in range(first, first + 50):
         if not _port_open(port, host):
