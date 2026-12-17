@@ -114,72 +114,27 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     except Exception as exc:  # config may be frozen/typed; never fatal
         console.print(f"[dim]persona inject skip: {exc}[/dim]")
 
-    # ---- 3. Engine resolution (OpenJarvis discovery + fallback) -----------
-    # WalmAI inference overrides: a user-set custom llama.cpp host/key must be
-    # visible BEFORE the engine is constructed (engines read host+key at init).
-    wcfg_inference = wcfg.inference
-    if wcfg_inference.llamacpp_api_key:
-        os.environ.setdefault("LLAMACPP_API_KEY", wcfg_inference.llamacpp_api_key)
-    if wcfg_inference.llamacpp_host:
-        try:
-            oj_config.engine.llamacpp.host = wcfg_inference.llamacpp_host
-        except Exception:
-            pass  # config shape unexpected; the OJ config file mirror still applies
-
-    # Cloud-provider credential mapping (Settings → Models & Keys): the user
-    # picks "openai"/"anthropic"/"gemini"/"openrouter"; the OpenJarvis cloud
-    # engine routes by model prefix and reads the key from the matching env
-    # var. Persisted keys are exported here so a restart picks them up.
-    from walmai.automation_routes import _CLOUD_ENV_KEYS
-
-    _cloud_env = _CLOUD_ENV_KEYS.get((wcfg_inference.provider or "").strip().lower())
-    if _cloud_env and wcfg_inference.api_key:
-        os.environ.setdefault(_cloud_env, wcfg_inference.api_key)
-        if _cloud_env == "OPENAI_API_KEY" and wcfg_inference.base_url:
-            os.environ.setdefault("OPENAI_BASE_URL", wcfg_inference.base_url)
-        if _cloud_env == "ANTHROPIC_API_KEY" and wcfg_inference.base_url:
-            os.environ.setdefault("ANTHROPIC_BASE_URL", wcfg_inference.base_url)
-
-    from openjarvis.engine import get_engine
+    # ---- 3. Engine resolution (shared with live provider switching) -------
+    # The SAME builder Settings → Models & Keys uses to hot-apply a provider
+    # change (engine_resolve.build_engine): WalmAI inference config is
+    # authoritative, cloud selections map onto the OpenJarvis "cloud" engine,
+    # and a user-entered base URL is mirrored into the OpenJarvis config so
+    # the engine constructor sees it. get_engine health-checks the result and
+    # never silently substitutes for an explicit choice — a provider that is
+    # down returns None and we exit with an honest message.
     from openjarvis.intelligence import register_builtin_models
 
     register_builtin_models()
-    # WalmAI provider/model preference (Settings): an explicit provider key is
-    # authoritative — OJ never silently substitutes a different engine for it.
-    preferred_provider = (wcfg_inference.provider or "").strip()
-    preferred_model = (wcfg_inference.model or "").strip()
-    if preferred_model:
-        try:
-            oj_config.intelligence.default_model = preferred_model
-        except Exception:
-            pass  # frozen config; the engine-level model choice below still applies
-    # Cloud selections (openai/anthropic/gemini/openrouter) are served by the
-    # OpenJarvis "cloud" engine — map the friendly name to the engine key.
-    engine_key = preferred_provider
-    if engine_key in _CLOUD_ENV_KEYS:
-        engine_key = "cloud"
-    # A user-entered base URL for the picked engine must reach the engine
-    # constructor: OpenJarvis resolves per-engine hosts from config.engine.*
-    # (see _discovery._HOST_MAP), so mirror it there too. Local engines
-    # append "/v1" themselves, so a trailing /v1 is stripped first (the
-    # engine would otherwise build /v1/v1 paths).
-    if engine_key and wcfg_inference.base_url:
-        try:
-            from openjarvis.engine._discovery import _HOST_MAP
-            from openjarvis.engine.openai_compat_engines import normalize_openai_base_url
+    from walmai.engine_resolve import build_engine
 
-            host_attr = _HOST_MAP.get(engine_key)
-            if host_attr:
-                setattr(oj_config.engine, host_attr, normalize_openai_base_url(wcfg_inference.base_url))
-        except Exception:
-            pass  # config shape unexpected; WalmAI config still records the choice
-    resolved = get_engine(oj_config, engine_key=engine_key or None)
+    wcfg_inference = wcfg.inference
+    resolved = build_engine(wcfg, oj_config)
     if resolved is None:
-        if preferred_provider:
+        if (wcfg_inference.provider or "").strip():
             console.print(
-                f"[red bold]Engine '{preferred_provider}' is not available![/red bold]\n"
+                f"[red bold]Engine '{wcfg_inference.provider}' is not available![/red bold]\n"
                 "  Make sure it is running and its API key is set, or pick another\n"
-                "  provider in Settings → Inference."
+                "  provider in Settings → Models & Keys."
             )
         else:
             console.print(
@@ -188,23 +143,22 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
                 "  Details: walmai doctor"
             )
         sys.exit(1)
-    engine_name, engine = resolved
+    engine_name, engine, model_name = resolved
 
-    model_name = getattr(getattr(oj_config, "intelligence", None), "default_model", "") or ""
-    try:
-        available = engine.list_models() or []
-    except Exception:
-        available = []
-    if available and model_name and model_name not in available:
-        # The user explicitly picked this model — keep it and warn instead of
-        # silently swapping in whatever the engine happens to serve.
-        console.print(
-            f"[yellow]Model '{model_name}' is not served by engine '{engine_name}'.[/yellow]\n"
-            "  Keeping your choice; check Settings → Inference if requests fail."
-        )
-    if not model_name and available:
-        model_name = available[0]
-    model_name = model_name or engine_name
+    # The user explicitly picked a model the engine does not serve? Keep their
+    # choice and warn — never silently swap in whatever the engine happens to
+    # serve.
+    preferred_model = (wcfg_inference.model or "").strip()
+    if preferred_model and model_name == preferred_model:
+        try:
+            available = engine.list_models() or []
+        except Exception:
+            available = []
+        if available and preferred_model not in available:
+            console.print(
+                f"[yellow]Model '{preferred_model}' is not served by engine '{engine_name}'.[/yellow]\n"
+                "  Keeping your choice; check Settings → Models & Keys if requests fail."
+            )
 
     # ---- Telemetry wiring (same shape as OpenJarvis system/builder.py) ----
     # An InstrumentedEngine on a shared EventBus feeds a TelemetryStore ->

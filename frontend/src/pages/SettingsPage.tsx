@@ -588,6 +588,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [hotkeyDraft, setHotkeyDraft] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [category, setCategory] = useState<CategoryId>(initialCategory ?? 'identity');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
   const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'available' | 'latest'>('idle');
@@ -1034,13 +1035,32 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
           </>
           )}
 
-          {/* Models & Keys — provider dropdown + connection + keys, one place */}
+          {/* Models & Keys — ONE generic flow: pick a provider, its URL/key/
+              model fields appear, Test connection, Save & apply (live — no
+              restart). Everything else lives under Advanced. */}
           {category === 'models' && (
           <>
           <Section title="Inference provider">
+            <div className="text-xs mb-3" style={{ color: 'var(--color-text-tertiary)' }}>
+              Pick where your AI runs — the fields below adapt to the provider. Test the
+              connection, then Save &amp; apply: it takes effect immediately, no restart.
+            </div>
             <InferenceProviderPanel />
           </Section>
 
+          <button
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="w-full flex items-center justify-between rounded-xl px-5 py-3.5 text-sm font-semibold outline-none cursor-pointer"
+            style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
+            aria-expanded={advancedOpen}
+          >
+            <span>Advanced settings</span>
+            <span className="text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>
+              {advancedOpen ? '▾ Hide' : '▸ Server connection · Local models · Tools · Defaults'}
+            </span>
+          </button>
+          {advancedOpen && (
+          <>
           <Section title="Connection">
             <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>
               <div className="flex items-center gap-2">
@@ -1102,25 +1122,6 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
             </SettingRow>
           </Section>
 
-          {/* API Keys */}
-          <Section title="API Keys">
-            <SettingRow label="OpenAI" description="GPT-4, GPT-3.5, etc.">
-              <ApiKeyInput keyName="OPENAI_API_KEY" placeholder="sk-..." />
-            </SettingRow>
-            <SettingRow label="Anthropic" description="Claude models">
-              <ApiKeyInput keyName="ANTHROPIC_API_KEY" placeholder="sk-ant-..." />
-            </SettingRow>
-            <SettingRow label="Google" description="Gemini models">
-              <ApiKeyInput keyName="GEMINI_API_KEY" placeholder="AI..." />
-            </SettingRow>
-            <SettingRow label="OpenRouter" description="Multi-provider routing">
-              <ApiKeyInput keyName="OPENROUTER_API_KEY" placeholder="sk-or-..." />
-            </SettingRow>
-            <SettingRow label="Atlas Cloud" description="Models routed through Atlas Cloud">
-              <ApiKeyInput keyName="ATLASCLOUD_API_KEY" placeholder="Atlas Cloud API key" />
-            </SettingRow>
-          </Section>
-
           {/* Tools */}
           <Section title="Tools">
             <SettingRow label="Web Search" description="Tavily key for web search tool">
@@ -1153,6 +1154,8 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               />
             </SettingRow>
           </Section>
+          </>
+          )}
           </>
           )}
 

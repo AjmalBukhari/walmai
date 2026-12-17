@@ -430,6 +430,22 @@ export interface ProviderStatus {
   base_url: string;
   api_key_set: boolean;
   engines: string[];
+  /** What the RUNNING server uses right now (after Save & apply). */
+  active: { engine: string; model: string };
+}
+
+export interface ProviderSetResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  base_url: string;
+  api_key_set: boolean;
+  /** True when the new engine was hot-swapped into the running server. */
+  applied: boolean;
+  active_engine: string;
+  active_model: string;
+  apply_error: string;
+  restart_required: boolean;
 }
 
 export async function fetchProvider(): Promise<ProviderStatus> {
@@ -441,7 +457,7 @@ export async function setProvider(input: {
   model?: string;
   base_url?: string;
   api_key?: string;
-}): Promise<{ ok: boolean; provider: string; model: string; base_url: string; api_key_set: boolean; restart_required: boolean }> {
+}): Promise<ProviderSetResult> {
   return jsonFetch('/v1/walmai/inference/provider', { method: 'POST', body: JSON.stringify(input) });
 }
 

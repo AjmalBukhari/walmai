@@ -3,6 +3,42 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.14.0] — 2026-12-17
+
+### Added
+- **Settings → Models & Keys is now ONE generic provider flow**: pick a
+  provider (cloud: OpenAI / Anthropic / Gemini / OpenRouter / Atlas Cloud;
+  local: every registered engine) → only that provider's URL / API key /
+  model fields appear → **Test connection** (real server-side network
+  check) → **Save & apply**.
+- **Live provider switching — no restart**: `POST /inference/provider`
+  rebuilds the engine from the saved config (shared
+  `engine_resolve.build_engine` — the same builder serve uses at startup)
+  and hot-swaps it into the running app (`app.state.engine` is read per
+  request; telemetry bus/monitors, managed agent, automation bridge and
+  the MCP/CLI engine cache are all re-pointed). An unreachable provider is
+  reported honestly (`applied: false` + reason) and the live engine is left
+  untouched — OpenJarvis `get_engine` health-checks over real HTTP and
+  never substitutes for an explicit choice.
+- `GET /inference/provider` reports `active` — the engine/model the running
+  server uses right now; the panel shows an "Active now" status row.
+- Atlas Cloud is a first-class provider option (key managed in the panel,
+  env-mirrored like the other cloud providers).
+
+### Changed
+- Models & Keys page consolidated: the dead per-provider "API Keys" rows
+  (no-ops outside Tauri) are removed — keys are managed per provider in the
+  panel; Connection / Local models / Tools / Model Defaults moved under a
+  collapsed **Advanced settings** section.
+- `serve_cmd` engine resolution refactored onto `engine_resolve.build_engine`
+  (single source of truth for startup + hot apply).
+
+### Verified
+- Live: explicit llamacpp choice POSTed → `applied: true`, engine
+  hot-swapped in-process, chat completion through the swapped engine
+  returned "HOTSWAP-OK" — zero restarts. pytest 223 (+4), vitest 119 (+1),
+  smoke 59/59.
+
 ## [0.13.1] — 2026-12-17
 
 ### Fixed

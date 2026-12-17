@@ -70,6 +70,16 @@ const CLOUD_PROVIDERS: ProviderSpec[] = [
     modelPlaceholder: 'openrouter/auto, openrouter/…',
     note: 'One key, hundreds of models — the model id selects the route.',
   },
+  {
+    id: 'atlascloud',
+    label: 'Atlas Cloud',
+    group: 'cloud',
+    needsKey: true,
+    keyRequired: true,
+    needsUrl: false,
+    modelPlaceholder: 'atlascloud/openai/gpt-4.1-mini, …',
+    note: 'Aggregator — model ids carry the atlascloud/ prefix. API key from atlascloud.ai.',
+  },
 ];
 
 const LOCAL_DEFAULT_URLS: Record<string, string> = {
@@ -138,6 +148,7 @@ export function InferenceProviderPanel() {
   const [apiKey, setApiKey] = useState('');
   const [keySet, setKeySet] = useState(false);
   const [engines, setEngines] = useState<string[]>([]);
+  const [active, setActive] = useState<{ engine: string; model: string }>({ engine: '', model: '' });
   const [msg, setMsg] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -151,6 +162,7 @@ export function InferenceProviderPanel() {
       setBaseUrl(s.base_url || '');
       setKeySet(!!s.api_key_set);
       setEngines(s.engines || []);
+      setActive(s.active || { engine: '', model: '' });
     } catch {
       /* offline — keep defaults */
     } finally {
@@ -171,7 +183,7 @@ export function InferenceProviderPanel() {
 
   const save = async () => {
     try {
-      await setProvider({
+      const res = await setProvider({
         provider: provider.trim(),
         model: model.trim(),
         base_url: baseUrl.trim(),
@@ -179,8 +191,13 @@ export function InferenceProviderPanel() {
       });
       setApiKey('');
       setKeySet(true);
-      setMsg('Saved — restart the WalmAI server to apply.');
-      toast.success('Provider saved');
+      if (res.applied) {
+        setMsg(`Applied — now serving via ${res.active_engine}${res.active_model ? ` · ${res.active_model}` : ''}. No restart needed.`);
+        toast.success(`Applied — ${res.active_engine}${res.active_model ? ` · ${res.active_model}` : ''}`);
+      } else {
+        setMsg(res.apply_error || 'Saved — will apply at next start.');
+        toast.warning('Saved, not applied yet');
+      }
       await refresh();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Save failed');
@@ -190,18 +207,23 @@ export function InferenceProviderPanel() {
 
   const clear = async () => {
     try {
-      await setProvider({ provider: '', model: '', base_url: '', api_key: '' });
+      const res = await setProvider({ provider: '', model: '', base_url: '', api_key: '' });
       setProviderVal('');
       setModelVal('');
       setBaseUrl('');
       setApiKey('');
       setKeySet(false);
       setTestResult(null);
-      setMsg('Cleared — restart to use auto-discovery again.');
-      toast.success('Provider cleared');
+      setMsg(
+        res.applied
+          ? `Auto-discovery applied — now serving via ${res.active_engine}${res.active_model ? ` · ${res.active_model}` : ''}.`
+          : res.apply_error || 'Cleared — will apply at next start.',
+      );
+      toast.success(res.applied ? 'Auto-discovery applied' : 'Provider cleared');
       await refresh();
     } catch (err) {
       setMsg(err instanceof Error ? err.message : 'Clear failed');
+      toast.error(err instanceof Error ? err.message : 'Clear failed');
     }
   };
 
@@ -236,7 +258,7 @@ export function InferenceProviderPanel() {
         <div className="min-w-0">
           <div className="text-sm" style={{ color: 'var(--color-text)' }}>Provider</div>
           <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
-            Where your AI runs. Your choice is authoritative — never silently swapped. Applies after restart.
+            Where your AI runs. Your choice is authoritative — never silently swapped. Applies immediately on save.
           </div>
         </div>
         <select
@@ -257,6 +279,18 @@ export function InferenceProviderPanel() {
             ))}
           </optgroup>
         </select>
+      </div>
+
+      <div className="flex items-center gap-2 py-2" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
+        <span
+          className="w-2 h-2 rounded-full shrink-0"
+          style={{ background: active.engine ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}
+        />
+        <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+          {active.engine
+            ? `Active now: ${active.engine}${active.model ? ` · ${active.model}` : ''}`
+            : 'Active engine: — (server not reporting)'}
+        </span>
       </div>
 
       {spec && (
@@ -320,7 +354,7 @@ export function InferenceProviderPanel() {
             ? testResult.ok
               ? `Connected to ${testResult.url} — ${testResult.model_count} model(s) in ${testResult.latency_ms} ms${testResult.models?.length ? ` · e.g. ${testResult.models.slice(0, 3).join(', ')}` : ''}`
               : `Connection failed: ${testResult.error}`
-            : loaded ? 'Restart required after changes.' : 'loading…')}
+            : loaded ? 'Changes apply immediately on save — no restart.' : 'loading…')}
         </div>
         <div className="flex gap-2 shrink-0">
           <button
@@ -338,7 +372,7 @@ export function InferenceProviderPanel() {
             className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer disabled:opacity-50"
             style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: '1px solid var(--color-border)' }}
           >
-            <Save size={13} /> Save provider
+            <Save size={13} /> Save &amp; apply
           </button>
           <button
             onClick={() => void clear()}

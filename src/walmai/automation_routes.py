@@ -622,14 +622,10 @@ class ProviderBody(BaseModel):
 
 # Cloud-API provider selections map onto the OpenJarvis "cloud" engine, which
 # routes by model prefix and reads the key from the matching environment
-# variable. The user-facing choice ("openai") is what gets persisted; the
-# engine key ("cloud") is derived at startup (see serve_cmd).
-_CLOUD_ENV_KEYS = {
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-}
+# variable. The mapping + engine builder live in engine_resolve so server
+# startup and live provider switching (Save & apply) share one source of
+# truth. Re-exported here for existing imports.
+from walmai.engine_resolve import _CLOUD_ENV_KEYS, apply_engine_to_app, build_engine  # noqa: E402
 
 # Default endpoints per known provider — the Test button uses these when the
 # user has not typed a URL. Real addresses of the real services/engines.
@@ -655,12 +651,12 @@ _PROVIDER_DEFAULT_URLS = {
 
 
 @router.get("/inference/provider")
-def get_provider() -> JSONResponse:
+def get_provider(request: Request) -> JSONResponse:
     """Current provider/model preference + the engines WalmAI can route to.
 
     ``engines`` lists every engine key registered in OpenJarvis (the values
-    the provider field accepts). ``active`` is what the running server would
-    use right now (empty until restart applies a new provider).
+    the provider field accepts). ``active`` is what the RUNNING server uses
+    right now — after Save & apply it reflects the hot-swapped engine.
     """
     from walmai import config as wconfig
 
@@ -673,6 +669,11 @@ def get_provider() -> JSONResponse:
         engines = sorted(EngineRegistry.keys())
     except Exception:
         engines = []
+    state = getattr(request.app, "state", None)
+    active = {
+        "engine": str(getattr(state, "engine_name", "") or ""),
+        "model": str(getattr(state, "model", "") or ""),
+    }
     return JSONResponse(
         {
             "provider": cfg.inference.provider,
@@ -680,19 +681,23 @@ def get_provider() -> JSONResponse:
             "base_url": cfg.inference.base_url,
             "api_key_set": bool(cfg.inference.api_key),
             "engines": engines,
+            "active": active,
         }
     )
 
 
 @router.post("/inference/provider")
-def set_provider(body: ProviderBody) -> JSONResponse:
-    """Persist the user-chosen provider/model/endpoint/credential.
+def set_provider(body: ProviderBody, request: Request) -> JSONResponse:
+    """Persist the user-chosen provider/model/endpoint/credential — AND apply
+    it live.
 
     An explicit provider is authoritative: the server will NOT silently
-    substitute another engine. Cloud selections (openai/anthropic/gemini/
-    openrouter) persist as ``cloud`` + the matching env key so the OpenJarvis
-    cloud engine routes by model prefix. Restart required (engines are
-    constructed at startup) — the UI says so honestly.
+    substitute another engine. After saving, the engine is rebuilt from the
+    new config and hot-swapped into the running app (the chat handler reads
+    ``app.state.engine`` per request), so the next message already uses the
+    new provider — no restart. If the new provider is down or unbuildable the
+    current engine is left untouched and the response says so honestly
+    (``applied: false`` + ``apply_error``).
     """
     import os
 
@@ -710,8 +715,8 @@ def set_provider(body: ProviderBody) -> JSONResponse:
         cfg.inference.api_key = ""
     wconfig.save_config(cfg)
 
-    # Mirror the credential into the process environment now, so anything that
-    # reads env at runtime sees it; the engine itself picks it up at restart.
+    # Mirror the credential into the process environment now: the cloud
+    # engine reads keys from env at request time.
     env_name = _CLOUD_ENV_KEYS.get(provider)
     if env_name:
         if cfg.inference.api_key:
@@ -721,6 +726,27 @@ def set_provider(body: ProviderBody) -> JSONResponse:
     if provider == "llamacpp" and cfg.inference.api_key:
         os.environ["LLAMACPP_API_KEY"] = cfg.inference.api_key
 
+    # ---- live apply: rebuild the engine and hot-swap it (no restart) ----
+    applied = False
+    active_engine = ""
+    active_model = ""
+    apply_error = ""
+    try:
+        built = build_engine(cfg)
+        if built is None:
+            apply_error = (
+                f"Provider '{provider or 'auto-discover'}' is not reachable or not "
+                "registered — the choice is saved and the current engine is left "
+                "untouched. Start it (or use Test connection), then save again."
+            )
+        else:
+            engine_name, engine, model_name = built
+            apply_engine_to_app(request.app, engine_name, engine, model_name)
+            applied = True
+            active_engine, active_model = engine_name, model_name
+    except Exception as exc:  # a failed apply must never lose the saved choice
+        apply_error = f"Saved, but live apply failed: {exc}"
+
     return JSONResponse(
         {
             "ok": True,
@@ -728,7 +754,11 @@ def set_provider(body: ProviderBody) -> JSONResponse:
             "model": cfg.inference.model,
             "base_url": cfg.inference.base_url,
             "api_key_set": bool(cfg.inference.api_key),
-            "restart_required": True,
+            "applied": applied,
+            "active_engine": active_engine,
+            "active_model": active_model,
+            "apply_error": apply_error,
+            "restart_required": not applied,
         }
     )
 
