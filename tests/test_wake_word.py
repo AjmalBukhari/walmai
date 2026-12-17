@@ -41,11 +41,19 @@ def test_available_matches_import():
 def test_available_models_lists_known_names(tmp_path, monkeypatch):
     """Hermetic: the scan reads the managed model dirs, which the shared
     conftest isolates to a temp home — so seed the temp dir with the known
-    files instead of depending on whatever the machine happens to have."""
+    files instead of depending on whatever the machine happens to have. The
+    package-bundled openwakeword.MODELS merge is neutralised too, so the
+    result does not drift with the installed openwakeword version."""
     for name in ("alexa_v0.1.onnx", "hey_jarvis_v0.1.onnx", "embedding_model.onnx"):
         (tmp_path / name).write_bytes(b"\x00")
     monkeypatch.setattr(wake_word, "models_dir", lambda: tmp_path)
     monkeypatch.setattr(wake_word, "custom_dir", lambda: tmp_path)
+    try:
+        import openwakeword
+
+        monkeypatch.setattr(openwakeword, "MODELS", {}, raising=False)
+    except ImportError:
+        pass
     names = wake_word.available_models()
     assert isinstance(names, list)
     # base feature models (embedding/melspectrogram/silero) are filtered out

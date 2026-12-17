@@ -1437,3 +1437,63 @@ export async function stopWakeWord(): Promise<WakeStatus> {
   if (!res.ok) throw new Error(`Wake-word stop failed: ${res.status}`);
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Self-update (desktop shell worker owns the destructive part)
+// ---------------------------------------------------------------------------
+
+export interface UpdateStatusInfo {
+  current: string;
+  repo: string;
+  auto_apply: boolean;
+  check_interval_min: number;
+  status: {
+    ok?: boolean;
+    latest?: string | null;
+    available?: boolean;
+    source?: string;
+    error?: string;
+    checked_at?: number;
+    last_action?: {
+      at: number;
+      action: string;
+      running?: boolean;
+      ok?: boolean;
+      to?: string;
+      detail?: string;
+      error?: string;
+    };
+  };
+}
+
+export async function fetchUpdateStatus(): Promise<UpdateStatusInfo> {
+  const res = await apiFetch('/v1/walmai/update/status');
+  if (!res.ok) throw new Error(`Update status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function checkForUpdate(): Promise<UpdateStatusInfo['status'] & Record<string, unknown>> {
+  const res = await apiFetch('/v1/walmai/update/check', { method: 'POST' });
+  if (!res.ok) throw new Error(`Update check failed: ${res.status}`);
+  return res.json();
+}
+
+export async function applyUpdate(): Promise<{ queued: boolean; note: string }> {
+  const res = await apiFetch('/v1/walmai/update/apply', { method: 'POST' });
+  if (!res.ok) throw new Error(`Update apply failed: ${res.status}`);
+  return res.json();
+}
+
+export async function saveUpdateSettings(body: {
+  repo?: string;
+  auto_apply?: boolean;
+  check_interval_min?: number;
+}): Promise<{ ok: boolean; repo: string; auto_apply: boolean; check_interval_min: number }> {
+  const res = await apiFetch('/v1/walmai/update/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Update settings failed: ${res.status}`);
+  return res.json();
+}

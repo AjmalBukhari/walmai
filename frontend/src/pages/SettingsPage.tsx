@@ -52,6 +52,10 @@ import {
   fetchWakeStatus,
   startWakeWord,
   stopWakeWord,
+  fetchUpdateStatus,
+  checkForUpdate,
+  applyUpdate,
+  saveUpdateSettings,
   type ConversationStatus,
   type VoiceEngines,
   type AudioDevices,
@@ -59,8 +63,8 @@ import {
   type HotkeyStatus,
   type WakeStatus,
   type MemoryStats,
+  type UpdateStatusInfo,
 } from '../lib/api';
-import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { toast } from 'sonner';
 import {
   fetchSystemInfo,
@@ -590,26 +594,81 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
   const [category, setCategory] = useState<CategoryId>(initialCategory ?? 'identity');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatusInfo | null>(null);
   const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'available' | 'latest'>('idle');
+  const [updateApplying, setUpdateApplying] = useState(false);
+  const [repoDraft, setRepoDraft] = useState('');
+  const [repoSaved, setRepoSaved] = useState(false);
 
-  const handleAutoUpdateToggle = useCallback((enabled: boolean) => {
-    setAutoUpdateEnabled(enabled);
-    setAutoUpdateDisabled(!enabled);
-  }, []);
-
-  const handleCheckNow = useCallback(async () => {
-    if (!(window as any).__TAURI_INTERNALS__) return;
-    setUpdateCheckState('checking');
+  const refreshUpdateStatus = useCallback(async () => {
     try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check();
-      setUpdateCheckState(update ? 'available' : 'latest');
-      setTimeout(() => setUpdateCheckState('idle'), 4000);
+      const info = await fetchUpdateStatus();
+      setUpdateInfo(info);
+      setRepoDraft(info.repo || '');
+      const st = info.status || {};
+      if (st.available) setUpdateCheckState('available');
     } catch {
-      setUpdateCheckState('idle');
+      /* offline or pre-update server: leave the panel as-is */
     }
   }, []);
+
+  useEffect(() => {
+    if (category === 'about') void refreshUpdateStatus();
+  }, [category, refreshUpdateStatus]);
+
+  const handleCheckNow = useCallback(async () => {
+    setUpdateCheckState('checking');
+    try {
+      const res = await checkForUpdate();
+      if (res.available) {
+        setUpdateCheckState('available');
+        toast.success(`Update available: ${res.current} → ${res.latest}`);
+      } else if (res.ok) {
+        setUpdateCheckState('latest');
+        setTimeout(() => setUpdateCheckState('idle'), 4000);
+      } else {
+        setUpdateCheckState('idle');
+        toast.error(res.error || 'Update check failed');
+      }
+      void refreshUpdateStatus();
+    } catch (e) {
+      setUpdateCheckState('idle');
+      toast.error(e instanceof Error ? e.message : 'Update check failed');
+    }
+  }, [refreshUpdateStatus]);
+
+  const handleApplyUpdate = useCallback(async () => {
+    setUpdateApplying(true);
+    try {
+      const res = await applyUpdate();
+      toast.info(res.note || 'Update queued — the desktop shell applies it in the background.');
+      void refreshUpdateStatus();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Update apply failed');
+    } finally {
+      setUpdateApplying(false);
+    }
+  }, [refreshUpdateStatus]);
+
+  const handleSaveRepo = useCallback(async () => {
+    try {
+      await saveUpdateSettings({ repo: repoDraft.trim() });
+      setRepoSaved(true);
+      setTimeout(() => setRepoSaved(false), 2500);
+      void refreshUpdateStatus();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Saving update repo failed');
+    }
+  }, [repoDraft, refreshUpdateStatus]);
+
+  const handleAutoApplyToggle = useCallback(async (enabled: boolean) => {
+    try {
+      await saveUpdateSettings({ auto_apply: enabled });
+      void refreshUpdateStatus();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Saving auto-apply failed');
+    }
+  }, [refreshUpdateStatus]);
 
   const [memoryStatus, setMemoryStatus] = useState<MemoryStatus>({ kind: 'loading' });
   const memoryRequestId = useRef(0);
@@ -1642,57 +1701,109 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               </button>
             </SettingRow>
           </Section>
-
-          {/* Updates */}
-          <Section title="Updates">
-            <SettingRow label="Current version" description={`WalmAI v${__APP_VERSION__}`}>
-              <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>v{__APP_VERSION__}</span>
-            </SettingRow>
-            <SettingRow
-              label="How updates work"
-              description="WalmAI is local-first: this app never phones home to an update server, and nothing is ever uploaded. New versions are published as releases — to update, download the new build (desktop installer or Android APK) and run it over the old one. Your conversations, memories, settings and API keys are stored locally and carry over untouched."
-            >
-              <span />
-            </SettingRow>
-            {isTauri() && (
-              <>
-                <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes (Tauri desktop builds only)">
-                  <button
-                    onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
-                    className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
-                    style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-                  >
-                    <span
-                      className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
-                      style={{
-                        background: 'white',
-                        transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
-                      }}
-                    />
-                  </button>
-                </SettingRow>
-                <SettingRow label="Check for updates" description="Manually check for a new version right now">
-                  <button
-                    onClick={handleCheckNow}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-                    style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)', cursor: 'pointer' }}
-                    disabled={updateCheckState === 'checking'}
-                  >
-                    <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
-                    {updateCheckState === 'checking' && 'Checking...'}
-                    {updateCheckState === 'available' && 'Update available — see banner above'}
-                    {updateCheckState === 'latest' && 'Already up to date'}
-                    {updateCheckState === 'idle' && 'Check now'}
-                  </button>
-                </SettingRow>
-              </>
-            )}
-          </Section>
           </>
           )}
 
           {/* About */}
           {category === 'about' && (
+          <>
+          {/* Updates (real self-updater: GitHub repo → download → swap → restart) */}
+          <Section title="Updates">
+            <SettingRow label="Current version" description="The WalmAI code running on this machine">
+              <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>v{updateInfo?.current || __APP_VERSION__}</span>
+            </SettingRow>
+            <SettingRow
+              label="Update source"
+              description="The GitHub repo the updater checks (owner/repo). Leave empty to auto-detect from the install's git remote origin."
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  value={repoDraft}
+                  onChange={(e) => setRepoDraft(e.target.value)}
+                  placeholder="owner/repo"
+                  className="hud-mono w-44 px-2 py-1 rounded-md text-xs"
+                  style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
+                />
+                <button
+                  onClick={handleSaveRepo}
+                  className="px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
+                  style={{
+                    background: repoSaved ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                    border: '1px solid var(--color-border)',
+                    color: repoSaved ? 'white' : 'var(--color-text)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {repoSaved ? 'Saved' : 'Save'}
+                </button>
+              </div>
+            </SettingRow>
+            <SettingRow
+              label="Auto-apply updates"
+              description={`When a newer release shows up, WalmAI downloads it, validates it, swaps the code, re-syncs dependencies and restarts — automatically. Backups are kept, so a bad release rolls back instead of bricking the install.`}
+            >
+              <button
+                onClick={() => handleAutoApplyToggle(!(updateInfo?.auto_apply ?? true))}
+                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
+                style={{ background: (updateInfo?.auto_apply ?? true) ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+              >
+                <span
+                  className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
+                  style={{
+                    background: 'white',
+                    transform: (updateInfo?.auto_apply ?? true) ? 'translateX(18px)' : 'translateX(2px)',
+                  }}
+                />
+              </button>
+            </SettingRow>
+            <SettingRow
+              label="Check now"
+              description="Compare the installed version against the repo's latest release/tag. The desktop shell also checks automatically every few minutes."
+            >
+              <div className="flex items-center gap-2">
+                {updateCheckState === 'available' && (
+                  <button
+                    onClick={handleApplyUpdate}
+                    disabled={updateApplying}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                    style={{ background: 'var(--color-accent)', color: 'white', border: '1px solid var(--color-accent)', cursor: 'pointer' }}
+                  >
+                    <Download size={12} />
+                    {updateApplying ? 'Applying...' : `Update to v${updateInfo?.status?.latest || ''}`}
+                  </button>
+                )}
+                <button
+                  onClick={handleCheckNow}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                  style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)', cursor: 'pointer' }}
+                  disabled={updateCheckState === 'checking'}
+                >
+                  <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
+                  {updateCheckState === 'checking' && 'Checking...'}
+                  {updateCheckState === 'available' && 'Update available'}
+                  {updateCheckState === 'latest' && 'Up to date'}
+                  {updateCheckState === 'idle' && 'Check now'}
+                </button>
+              </div>
+            </SettingRow>
+            {updateInfo?.status?.last_action && (
+              <SettingRow label="Last update action" description="">
+                <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  {updateInfo.status.last_action.running
+                    ? 'Applying in the background…'
+                    : updateInfo.status.last_action.ok
+                      ? `Updated to v${updateInfo.status.last_action.to} — ${updateInfo.status.last_action.detail || 'done'}`
+                      : `Failed: ${updateInfo.status.last_action.error || 'unknown error'}`}
+                </span>
+              </SettingRow>
+            )}
+            {updateInfo?.status?.error && updateCheckState !== 'available' && (
+              <p className="text-xs mt-1" style={{ color: 'var(--color-error)' }}>
+                {updateInfo.status.error}
+              </p>
+            )}
+          </Section>
+
           <Section title="About">
             <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
               <p className="mb-2">
@@ -1735,6 +1846,7 @@ export function SettingsPage({ initialCategory }: { initialCategory?: CategoryId
               </div>
             </div>
           </Section>
+          </>
           )}
             </div>
           </div>

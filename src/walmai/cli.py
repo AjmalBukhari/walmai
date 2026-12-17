@@ -493,6 +493,112 @@ def build_cli():
         time.sleep(1)
         _start_daemon(_console())
 
+    @cli.group()
+    def update():
+        """Self-update from the GitHub repo: walmai update check|apply|status."""
+
+    @update.command("check")
+    def update_check():
+        """Compare installed version against the repo's latest release/tag."""
+        from walmai import update_cmd
+        from walmai.config import load_config
+
+        console = _console()
+        cfg = load_config()
+        repo = update_cmd.resolve_repo(None, cfg.update.repo)
+        info = update_cmd.check_update(repo)
+        update_cmd.record_check(info)
+        if not info.get("ok"):
+            console.print(f"[red]Update check failed: {info.get('error')}[/red]")
+            raise SystemExit(1)
+        latest = info.get("latest") or "-"
+        if info.get("available"):
+            console.print(
+                f"[green]Update available:[/green] {info['current']} → [bold]{latest}[/bold] "
+                f"(source: {info.get('source', '?')}, repo: {info.get('repo')})"
+            )
+            console.print("Apply with: [cyan]walmai update apply[/cyan]")
+        else:
+            console.print(f"[green]Up to date[/green] — installed {info['current']}, published {latest}.")
+
+    @update.command("apply")
+    @click.option("--no-sync", is_flag=True, help="skip the uv sync dependency re-check")
+    def update_apply(no_sync):
+        """Download + validate + swap + re-sync + self-check (with rollback)."""
+        from walmai import update_cmd
+
+        console = _console()
+
+        def say(msg: str) -> None:
+            console.print(f"[dim]{time.strftime('%H:%M:%S')}[/dim] {msg}")
+
+        res = update_cmd.perform_update(log=say, run_uv_sync=not no_sync)
+        if res.get("ok") and res.get("stage") == "noop":
+            console.print(f"[green]Nothing to do — already on {res.get('current')}.[/green]")
+            return
+        if not res.get("ok"):
+            console.print(f"[red]Update failed at '{res.get('stage')}': {res.get('error')}[/red]")
+            if res.get("rollback"):
+                console.print(f"[yellow]Rollback: {res['rollback']}[/yellow]")
+            raise SystemExit(1)
+        console.print(
+            f"[green]✓ Updated {res.get('from')} → {res.get('to')}[/green] "
+            f"({res.get('swapped')} files). Restart services: [cyan]walmai restart[/cyan]"
+        )
+
+    @update.command("status")
+    def update_status():
+        """Installed vs published version + last action."""
+        import json as _json
+
+        from walmai import __version__, update_cmd
+
+        from walmai.config import load_config
+
+        console = _console()
+        cfg = load_config()
+        repo = update_cmd.resolve_repo(None, cfg.update.repo)
+        st = update_cmd.read_status()
+        console.print(
+            f"installed [bold]{__version__}[/bold] · repo: [cyan]{repo or '(not configured)'}[/cyan]"
+            f" · auto-apply: {cfg.update.auto_apply} · check every {cfg.update.check_interval_min} min"
+        )
+        if st:
+            console.print(f"last check: latest={st.get('latest')} available={st.get('available')}")
+            act = st.get("last_action")
+            if act:
+                console.print(f"last action: {_json.dumps(act)}")
+            if st.get("error"):
+                console.print(f"[yellow]{st['error']}[/yellow]")
+        else:
+            console.print("[dim]No check run yet — walmai update check[/dim]")
+
+    @update.command("settings")
+    @click.option("--repo", default=None, help="GitHub repo (owner/repo); empty = auto-detect from git remote")
+    @click.option("--auto-apply/--no-auto-apply", "auto_apply", default=None)
+    @click.option("--interval", default=None, type=int, help="check interval minutes (>= 5)")
+    def update_settings(repo, auto_apply, interval):
+        """Configure the updater (stored in ~/.walmai/config.toml)."""
+        from walmai import update_cmd
+        from walmai.config import save_config
+
+        from walmai.config import load_config
+
+        console = _console()
+        cfg = load_config()
+        if repo is not None:
+            cfg.update.repo = repo.strip()
+        if auto_apply is not None:
+            cfg.update.auto_apply = auto_apply
+        if interval is not None:
+            cfg.update.check_interval_min = max(5, interval)
+        save_config(cfg)
+        resolved = update_cmd.resolve_repo(None, cfg.update.repo)
+        console.print(
+            f"[green]✓ Update settings saved.[/green] repo: {resolved or '(none detected)'}"
+            f" · auto-apply: {cfg.update.auto_apply} · interval: {cfg.update.check_interval_min} min"
+        )
+
     @cli.command()
     @click.option("--no-browser", is_flag=True)
     def gui(no_browser):

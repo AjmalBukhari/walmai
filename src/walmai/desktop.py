@@ -234,6 +234,9 @@ def main(argv: list[str] | None = None) -> None:
     app_url = f"http://127.0.0.1:{hud_port}/"
 
     stop_event = threading.Event()
+    # Shared window handle: the orb, tray and update worker all reach the
+    # pywebview window through this list (populated once the window exists).
+    win_ref: list = []
 
     # ---- 3. Overlay circle: Ultron's orb ---------------------------------
     from walmai.orb_widget import OrbWidget
@@ -283,6 +286,69 @@ def main(argv: list[str] | None = None) -> None:
             time.sleep(1.0)
 
     threading.Thread(target=_watch_orb_color, daemon=True, name="orb-color-watch").start()
+
+    # ---- 3.5 Self-update worker -------------------------------------------
+    # Checks the user's GitHub repo every update.check_interval_min (and once
+    # at boot). When a newer version shows up — or an apply was queued from
+    # Settings / the CLI — it downloads, validates, swaps code, re-syncs
+    # dependencies and restarts the services; a failed finalize rolls back
+    # from the backup generation. The updater never takes the shell down.
+    def _watch_updates() -> None:
+        from walmai import update_cmd
+        from walmai.config import load_config as _lc
+
+        first = True
+        while not stop_event.is_set():
+            interval = 1800
+            try:
+                interval = max(60, _lc().update.check_interval_min * 60)
+            except Exception:
+                pass
+            if not first and stop_event.wait(interval):
+                return
+            first = False
+            try:
+                cfg = _lc()
+                repo = update_cmd.resolve_repo(None, cfg.update.repo)
+                info = update_cmd.check_update(repo)
+                req = update_cmd.consume_request()
+                status = update_cmd.record_check(info)
+                want = bool(req and req.get("action") == "apply") or (
+                    cfg.update.auto_apply and info.get("available")
+                )
+                if want and info.get("available"):
+                    status["last_action"] = {"at": time.time(), "action": "apply", "running": True}
+                    update_cmd.write_status(status)
+                    res = update_cmd.perform_update()
+                    if res.get("ok"):
+                        detail = f"{res.get('swapped')} files swapped; services restarting"
+                        try:
+                            services.stop_server_process()
+                            services.stop_services()
+                            _new_api, _new_hud = services.ensure_services()
+                            # If the HUD re-bound to a different port, point the
+                            # live window at it so the UI never goes stale.
+                            if _new_hud != hud_port and win_ref:
+                                try:
+                                    win_ref[0].load_url(f"http://127.0.0.1:{_new_hud}/")
+                                except Exception:
+                                    pass
+                        except Exception as exc:  # restart issue is reportable, not fatal
+                            detail += f"; service restart issue: {exc}"
+                        status["last_action"] = {
+                            "at": time.time(), "action": "apply", "ok": True,
+                            "to": res.get("to"), "detail": detail,
+                        }
+                    else:
+                        status["last_action"] = {
+                            "at": time.time(), "action": "apply", "ok": False,
+                            "error": res.get("error"), "rollback": res.get("rollback"),
+                        }
+                update_cmd.write_status(status)
+            except Exception:
+                pass  # the updater must never take the shell down
+
+    threading.Thread(target=_watch_updates, daemon=True, name="update-watch").start()
 
     # ---- 4. Tray ---------------------------------------------------------
     tray_ref: list = []
@@ -408,8 +474,6 @@ def main(argv: list[str] | None = None) -> None:
     hotkeys_mod.start(on_activate=_hotkey_activate, hotkey=combo)
 
     # ---- 5. Native window (pywebview) --------------------------------------
-    win_ref: list = []
-
     def _show_window(win) -> None:
         try:
             if win is None:

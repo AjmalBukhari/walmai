@@ -120,6 +120,21 @@ class TokenSaverConfig:
 
 
 @dataclass
+class UpdateConfig:
+    """Self-update from the GitHub repo the user pushes to.
+
+    ``repo`` is ``owner/repo``; empty means auto-detect from the install's
+    ``git remote origin``. The updater only ever replaces CODE files —
+    ``~/.walmai`` (config, models, telemetry), ``.venv`` and build caches are
+    protected, and every apply keeps a backup for rollback.
+    """
+
+    repo: str = ""
+    auto_apply: bool = True  # download + apply + restart automatically when a newer release shows up
+    check_interval_min: int = 30
+
+
+@dataclass
 class WalmAIConfig:
     ai_name: str | None = None  # None => first-run setup required
     name_locked: bool = False  # user confirmed the name on purpose
@@ -131,6 +146,7 @@ class WalmAIConfig:
     inference: InferenceConfig = field(default_factory=InferenceConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     token_saver: TokenSaverConfig = field(default_factory=TokenSaverConfig)
+    update: UpdateConfig = field(default_factory=UpdateConfig)
 
 
 def _default_document() -> tomlkit.TOMLDocument:
@@ -202,6 +218,15 @@ def _default_document() -> tomlkit.TOMLDocument:
     token_saver.add("rtk_enabled", False)
     token_saver.add("caveman_mode", False)
     doc.add("token_saver", token_saver)
+
+    update = tomlkit.table()
+    update.add(tomlkit.comment("GitHub repo (owner/repo) the updater checks; empty = auto-detect from git remote origin"))
+    update.add("repo", "")
+    update.add(tomlkit.comment("download + apply + restart automatically when a newer release shows up"))
+    update.add("auto_apply", True)
+    update.add(tomlkit.comment("minutes between update checks"))
+    update.add("check_interval_min", 30)
+    doc.add("update", update)
     return doc
 
 
@@ -302,11 +327,20 @@ def load_config() -> WalmAIConfig:
                 caveman_mode=bool(ts_tbl.get("caveman_mode", False)),
             )
 
+        update = UpdateConfig()
+        up_tbl = raw.get("update", None)
+        if up_tbl is not None:
+            update = UpdateConfig(
+                repo=str(up_tbl.get("repo", "")),
+                auto_apply=bool(up_tbl.get("auto_apply", True)),
+                check_interval_min=int(up_tbl.get("check_interval_min", 30)),
+            )
+
         return WalmAIConfig(
             ai_name=ai_name, name_locked=name_locked, theme=theme,
             voice=voice, desktop=desktop, server=server,
             system=system, inference=inference, skills=skills,
-            token_saver=token_saver,
+            token_saver=token_saver, update=update,
         )
 
 
@@ -384,6 +418,13 @@ def save_config(cfg: WalmAIConfig) -> None:
         ts_tbl = doc["token_saver"]
         ts_tbl["rtk_enabled"] = cfg.token_saver.rtk_enabled
         ts_tbl["caveman_mode"] = cfg.token_saver.caveman_mode
+
+        if "update" not in doc:
+            doc.add("update", tomlkit.table())
+        up_tbl = doc["update"]
+        up_tbl["repo"] = cfg.update.repo
+        up_tbl["auto_apply"] = cfg.update.auto_apply
+        up_tbl["check_interval_min"] = cfg.update.check_interval_min
 
         tmp = path.with_suffix(".toml.tmp")
         tmp.write_text(tomlkit.dumps(doc), encoding="utf-8")

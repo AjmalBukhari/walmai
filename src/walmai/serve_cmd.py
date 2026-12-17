@@ -262,6 +262,12 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     from walmai.automation_routes import router as automation_router
 
     app.include_router(automation_router)
+
+    # Self-update: check/queue/settings surface (the desktop worker thread
+    # performs the destructive part — swap + dependency sync + restart).
+    from walmai.update_routes import router as update_router
+
+    app.include_router(update_router)
     automation.start_scheduler()
 
     # Vision routes: real-time camera object detection (NanoDet ONNX).
