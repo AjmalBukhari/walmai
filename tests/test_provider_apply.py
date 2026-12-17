@@ -119,6 +119,94 @@ def test_upgrade_http_scheme_strict(monkeypatch):
     assert "https://secure.example" not in probed
 
 
+def test_disconnected_guard_503s_chat_without_engine():
+    """A boot without a reachable engine must still SERVE (Settings stays
+    reachable) but chat answers with an actionable 503, never a bare 500."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai.engine_resolve import DISCONNECTED_CHAT_MSG, add_disconnected_guard
+
+    app = FastAPI()
+    app.state.engine = None
+    add_disconnected_guard(app)
+
+    @app.post("/v1/chat/completions")
+    def _chat():  # proves the guard short-circuits before the route
+        return {"ok": True}
+
+    with TestClient(app) as c:
+        r = c.post("/v1/chat/completions", json={})
+    assert r.status_code == 503
+    assert DISCONNECTED_CHAT_MSG in r.json()["detail"]
+
+    # Once an engine is live the guard steps aside entirely.
+    app.state.engine = object()
+    with TestClient(app) as c:
+        r2 = c.post("/v1/chat/completions", json={})
+    assert r2.status_code == 200
+
+
+def test_watchdog_step_hot_applies_when_saved_provider_returns(monkeypatch):
+    """The boot watchdog retries the SAVED provider and hot-applies it the
+    moment it answers — then stops. No substitute, no restart."""
+    from fastapi import FastAPI
+
+    from walmai import engine_resolve
+
+    class FakeEngine:
+        def list_models(self):
+            return ["m1"]
+
+    app = FastAPI()
+    app.state.engine = None
+
+    calls: list[int] = []
+
+    def fake_build(wcfg, oj=None):
+        calls.append(1)
+        return ("llamacpp", FakeEngine(), "m1")
+
+    def fake_apply(app_, n, e, m):
+        app_.state.engine = e
+        app_.state.engine_name = n
+        app_.state.model = m
+        return {"engine": n, "model": m}
+
+    monkeypatch.setattr(engine_resolve, "build_engine", fake_build)
+    monkeypatch.setattr(engine_resolve, "apply_engine_to_app", fake_apply)
+
+    logs: list[str] = []
+    assert engine_resolve.watchdog_step(app, None, None, logs.append) is True
+    assert app.state.engine is not None
+    assert any("hot-applied" in m for m in logs)
+    # Second step: engine already live -> nothing rebuilt, thread can stop.
+    assert engine_resolve.watchdog_step(app, None, None, logs.append) is True
+    assert len(calls) == 1
+
+
+def test_state_route_reports_engine_connected():
+    """The orb bridge must know when the server is up but engine-less, so the
+    orb shows 'disconnected' instead of pretending to be idle."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from walmai.server_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.engine = None
+    with TestClient(app) as c:
+        r = c.get("/v1/walmai/state")
+    assert r.status_code == 200
+    assert r.json()["engine_connected"] is False
+
+    app.state.engine = object()
+    with TestClient(app) as c:
+        r2 = c.get("/v1/walmai/state")
+    assert r2.json()["engine_connected"] is True
+
+
 def test_models_route_lists_running_engine_models():
     """GET /inference/models — the Settings model dropdown's auto-fetch
     source: whatever the RUNNING engine serves (deduped/sorted) + the

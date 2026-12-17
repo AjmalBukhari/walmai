@@ -16,6 +16,8 @@ Models & Keys: Save & apply).
 from __future__ import annotations
 
 import os
+import threading
+import time
 from typing import Any
 
 # Cloud-API provider selections map onto the OpenJarvis "cloud" engine, which
@@ -190,3 +192,80 @@ def apply_engine_to_app(app: Any, engine_name: str, engine: Any, model: str) -> 
     mcp_cmd._ENGINE_CACHE.clear()
 
     return {"engine": engine_name, "model": model}
+
+
+# ---------------------------------------------------------------- boot honesty
+
+DISCONNECTED_CHAT_MSG = (
+    "WalmAI booted without a reachable inference engine — the provider in "
+    "Settings → Models & Keys is offline. Open Settings → Models & Keys and "
+    "Save & apply a reachable provider, or simply wait: the server re-checks "
+    "every 20 seconds and hot-applies the moment it comes back."
+)
+
+
+def add_disconnected_guard(app: Any) -> None:
+    """Honest 503 on chat paths while no engine is live.
+
+    A boot without a reachable provider still starts the server (so Settings
+    and the orb stay usable), but chat must fail with an actionable message
+    instead of crashing inside the OpenJarvis handler with a bare 500.
+    """
+    from fastapi.responses import JSONResponse
+
+    @app.middleware("http")
+    async def _disconnected_guard(request, call_next):
+        path = request.url.path
+        chat_path = path.startswith("/v1/chat") or path == "/v1/completions"
+        if chat_path and getattr(app.state, "engine", None) is None:
+            return JSONResponse(status_code=503, content={"detail": DISCONNECTED_CHAT_MSG})
+        return await call_next(request)
+
+
+def watchdog_step(app: Any, interval_cfg: Any, oj_config: Any, log: Any) -> bool:
+    """One watchdog attempt: if the app is still engine-less, rebuild the
+    SAVED provider and hot-apply it the moment it becomes reachable.
+
+    Reloads the WalmAI config every attempt, so a provider change saved while
+    disconnected (Settings → Save, without a reachable apply) is picked up.
+    Returns True when an engine was applied (the thread should then stop).
+    """
+    if getattr(app.state, "engine", None) is not None:
+        return True  # someone hot-applied in the meantime — nothing to do
+    try:
+        from walmai import config as wconfig
+
+        wcfg = wconfig.load_config()
+        resolved = build_engine(wcfg, oj_config)
+    except Exception:
+        return False
+    if resolved is None:
+        return False
+    engine_name, engine, model = resolved
+    try:
+        apply_engine_to_app(app, engine_name, engine, model)
+    except Exception:
+        return False
+    log(f"provider '{engine_name}' came back — engine hot-applied, chat is live")
+    return True
+
+
+def start_engine_watchdog(
+    app: Any, interval_cfg: Any, oj_config: Any, log: Any, interval: float = 20.0
+) -> threading.Thread:
+    """Background thread: retry the saved provider until it answers, then
+    hot-apply — no restart, no silent substitution (only the user's explicit
+    choice is ever applied, exactly when it becomes reachable)."""
+
+    def _loop() -> None:
+        while True:
+            try:
+                if watchdog_step(app, interval_cfg, oj_config, log):
+                    return
+            except Exception:
+                pass  # watchdog must never take the server down
+            time.sleep(interval)
+
+    t = threading.Thread(target=_loop, daemon=True, name="engine-watchdog")
+    t.start()
+    return t

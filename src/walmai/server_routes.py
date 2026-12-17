@@ -186,11 +186,17 @@ def speak(body: SpeakBody) -> Response:
 
 
 @router.get("/state")
-def get_state() -> JSONResponse:
-    """Current voice-loop state (orb bridge): idle/hearing/thinking/speaking."""
+def get_state(request: Request) -> JSONResponse:
+    """Current voice-loop state (orb bridge): idle/hearing/thinking/speaking.
+
+    Also reports ``engine_connected`` — false while the server runs without a
+    reachable engine (disconnected boot), so the orb shows 'disconnected'
+    instead of pretending to be idle.
+    """
     from walmai import orb_state
 
-    return JSONResponse({"state": orb_state.get_state()})
+    connected = getattr(request.app.state, "engine", None) is not None
+    return JSONResponse({"state": orb_state.get_state(), "engine_connected": connected})
 
 
 class StateBody(BaseModel):

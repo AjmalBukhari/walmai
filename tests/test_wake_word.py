@@ -38,12 +38,18 @@ def test_available_matches_import():
     assert wake_word.available() is expected
 
 
-def test_available_models_lists_known_names():
+def test_available_models_lists_known_names(tmp_path, monkeypatch):
+    """Hermetic: the scan reads the managed model dirs, which the shared
+    conftest isolates to a temp home — so seed the temp dir with the known
+    files instead of depending on whatever the machine happens to have."""
+    for name in ("alexa_v0.1.onnx", "hey_jarvis_v0.1.onnx", "embedding_model.onnx"):
+        (tmp_path / name).write_bytes(b"\x00")
+    monkeypatch.setattr(wake_word, "models_dir", lambda: tmp_path)
+    monkeypatch.setattr(wake_word, "custom_dir", lambda: tmp_path)
     names = wake_word.available_models()
     assert isinstance(names, list)
-    if wake_word.available():
-        # openwakeword's built-ins are always listed when the package exists
-        assert "alexa" in names
+    # base feature models (embedding/melspectrogram/silero) are filtered out
+    assert set(names) == {"alexa", "hey_jarvis"}
 
 
 def test_ensure_model_unknown_is_honest():

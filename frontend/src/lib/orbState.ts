@@ -128,7 +128,13 @@ class OrbStateMachine {
       try {
         const res = await fetch('/v1/walmai/state', { cache: 'no-store' });
         if (!res.ok) throw new Error(String(res.status));
-        const body = (await res.json()) as { state?: string };
+        const body = (await res.json()) as { state?: string; engine_connected?: boolean };
+        // A reachable server WITHOUT a reachable engine is still disconnected —
+        // the orb must not pretend to be idle while chat cannot answer.
+        if (body.engine_connected === false) {
+          this.setHealthy(false);
+          return;
+        }
         this.setHealthy(true);
         this.setServerState(mapServerState(body.state));
       } catch {

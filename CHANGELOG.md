@@ -3,6 +3,24 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.14.2] — 2026-12-17
+
+### Fixed
+- **`Start WalmAI.cmd` no longer dies when the saved provider is offline**:
+  a boot with an unreachable engine used to `sys.exit(1)` — the app never
+  opened, so Settings (the place to fix the provider) was unreachable too.
+  The server now boots **DISCONNECTED**: it keeps serving, the orb shows
+  `disconnected` (`GET /v1/walmai/state` gained `engine_connected`), chat
+  answers an actionable 503 instead of a bare 500, and a background
+  **watchdog re-checks the saved provider every 20s and hot-applies it the
+  moment it returns** — no restart, no silent substitute.
+- Verified live: with the provider down the app opens and recovers on its
+  own; with it up, chat round-trips in ~1.3s.
+
+### Tests
+- pytest +3 (disconnected-guard 503, watchdog hot-apply step,
+  `engine_connected` state route); suite 233.
+
 ## [0.14.1] — 2026-12-17
 
 ### Added

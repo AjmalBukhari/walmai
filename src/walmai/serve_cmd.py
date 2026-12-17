@@ -121,7 +121,7 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     # and a user-entered base URL is mirrored into the OpenJarvis config so
     # the engine constructor sees it. get_engine health-checks the result and
     # never silently substitutes for an explicit choice — a provider that is
-    # down returns None and we exit with an honest message.
+    # down leaves the server running DISCONNECTED (watchdog retries it).
     from openjarvis.intelligence import register_builtin_models
 
     register_builtin_models()
@@ -130,26 +130,27 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     wcfg_inference = wcfg.inference
     resolved = build_engine(wcfg, oj_config)
     if resolved is None:
-        if (wcfg_inference.provider or "").strip():
-            console.print(
-                f"[red bold]Engine '{wcfg_inference.provider}' is not available![/red bold]\n"
-                "  Make sure it is running and its API key is set, or pick another\n"
-                "  provider in Settings → Models & Keys."
-            )
-        else:
-            console.print(
-                "[red bold]No inference engine available![/red bold]\n"
-                "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
-                "  Details: walmai doctor"
-            )
-        sys.exit(1)
-    engine_name, engine, model_name = resolved
+        # Honest, NOT fatal: the app still boots in a DISCONNECTED state so
+        # Settings → Models & Keys (and the orb) stay reachable and the user
+        # can fix the provider. Chat answers with an actionable 503 (guard
+        # below), and a watchdog hot-applies the saved provider the moment it
+        # comes back — never a silent substitute for the user's explicit pick.
+        console.print(
+            f"[yellow bold]Engine '{(wcfg_inference.provider or '').strip() or 'auto'}' "
+            "is unavailable at boot — starting DISCONNECTED.[/yellow bold]\n"
+            "  The app still opens. Chat stays unavailable until a provider is\n"
+            "  reachable: fix it in Settings → Models & Keys, or just wait — the\n"
+            "  server re-checks every 20s and hot-applies automatically."
+        )
+        engine_name, engine, model_name = "", None, (wcfg_inference.model or "").strip()
+    else:
+        engine_name, engine, model_name = resolved
 
     # The user explicitly picked a model the engine does not serve? Keep their
     # choice and warn — never silently swap in whatever the engine happens to
     # serve.
     preferred_model = (wcfg_inference.model or "").strip()
-    if preferred_model and model_name == preferred_model:
+    if preferred_model and model_name == preferred_model and engine is not None:
         try:
             available = engine.list_models() or []
         except Exception:
@@ -168,7 +169,10 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     # Real GPU power/energy monitors are attached when NVML is available —
     # measured hardware counters only, never modelled estimates.
     bus = None
-    if getattr(getattr(oj_config, "telemetry", None), "enabled", True):
+    if (
+        getattr(getattr(oj_config, "telemetry", None), "enabled", True)
+        and engine is not None  # nothing to instrument in a disconnected boot
+    ):
         try:
             from openjarvis.core.events import EventBus
             from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
@@ -284,6 +288,16 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     from walmai.speech_bridge import wire as _wire_speech
 
     _wire_speech(app)
+
+    # Boot honesty: chat must not crash with a bare 500 while disconnected,
+    # and a provider that was down at boot is retried in the background until
+    # it answers (then hot-applied — the user's explicit choice, never a
+    # substitute). Both are no-ops when the boot engine resolved normally.
+    from walmai.engine_resolve import add_disconnected_guard, start_engine_watchdog
+
+    add_disconnected_guard(app)
+    if engine is None:
+        start_engine_watchdog(app, wcfg_inference, oj_config, lambda msg: console.print(f"[green]{msg}[/green]"))
 
     # CORS is configured above via create_app(cors_origins=...) — scoped, not
     # wildcard. No extra middleware here (duplicate ACAO headers would break
