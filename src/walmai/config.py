@@ -70,6 +70,9 @@ class DesktopConfig:
     hotkey: str = "<ctrl>+<alt>+w"  # global activate combo (pynput syntax)
     orb_click_through: bool = False  # DeskDive HUD port: clicks pass through the orb to the desktop
     conversation_screen: bool = False  # screen-aware conversation turns (foreground + cursor + screenshot)
+    always_listening: bool = True  # mic stays hot: the conversation loop auto-starts at boot and
+    # auto-recovers after failures (DeskDive-style voice-first mode). A deliberate stop
+    # (stop phrase / tray / API) is respected until the user starts it again.
 
 
 @dataclass

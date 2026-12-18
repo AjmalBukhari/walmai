@@ -2,14 +2,24 @@
 
 Unlike the browser voice page (a client-side loop), this runs on the WalmAI
 server: a background thread listens on the default microphone, transcribes
-what you say, asks the engine bridge and speaks the reply — turn after turn —
+what you say, asks the engine and speaks the reply — turn after turn —
 until it is stopped (API / CLI / tray) or you say a stop phrase ("goodbye",
 "stop conversation", "bas", …).
 
+Voice turns go through the server's OWN chat pipeline (``/v1/chat/completions``
+over loopback — the exact route the UI uses): the agent's tools execute, so
+spoken commands actually *perform* (open apps, control the system, search…),
+not just describe. A rolling turn history gives follow-ups and spoken
+confirmations ("yes") their context. Without an attached server port the loop
+falls back to the legacy engine bridge (text-only).
+
 Turn-based by design: the mic listens between replies, not during them, so
 there is no echo/self-triggering. Every failure is honest — repeated microphone
-errors back off exponentially and the loop stops itself with a real error
-message instead of spinning forever.
+errors back off exponentially, the orb shows the *error* state and the loop
+stops itself with a real error message instead of spinning forever. With
+``desktop.always_listening`` on, the desktop shell's watchdog restarts it
+after failures (a re-plugged mic recovers on its own) but never resurrects a
+deliberate stop.
 """
 
 from __future__ import annotations
@@ -37,6 +47,89 @@ _state: dict[str, Any] = {
     "screen": False,
 }
 _turns: deque[dict[str, Any]] = deque(maxlen=MAX_TURNS_KEPT)
+
+# The server's own loopback port (set by serve_cmd via attach_server). Voice
+# turns ride the real chat pipeline through it — agent tools, memory, persona.
+_server_port: int | None = None
+# Rolling voice-session context (user/assistant pairs) so follow-ups and
+# spoken confirmations have memory even though each HTTP turn is one-shot.
+_history: deque[dict[str, str]] = deque(maxlen=16)
+
+_EXPLICIT_STOP_REASONS = {"stopped by user", "stop phrase heard", "time limit reached"}
+
+
+def attach_server(port: int | None) -> None:
+    """Point the loop at the WalmAI server's loopback port (``None`` = detach).
+
+    With a port attached, every voice turn is posted to this server's
+    ``/v1/chat/completions`` — the same endpoint the UI chat uses — so the
+    agent's tools execute and the reply can speak the real result. Without
+    one, turns fall back to the legacy engine bridge (text only).
+    """
+    global _server_port
+    _server_port = int(port) if port else None
+
+
+def is_explicit_stop(stopped_reason: str) -> bool:
+    """True when the loop ended because the USER ended it (tray / API / stop
+    phrase / time limit). The always-listening watchdog must not resurrect
+    those. Failure stops (e.g. ``microphone failed 5x: …``) are NOT explicit —
+    the watchdog retries, so a re-plugged mic or a returned provider recovers
+    on its own."""
+    return (stopped_reason or "").strip() in _EXPLICIT_STOP_REASONS
+
+
+def _chat_headers() -> dict[str, str]:
+    """Bearer header when a local OpenJarvis API key is configured (the UI
+    sends the same one); keyless local installs stay header-free."""
+    import os
+
+    key = os.environ.get("OPENJARVIS_API_KEY", "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def ask_engine(query: str) -> str:
+    """One voice turn through the full agent chat pipeline.
+
+    Preferred: the attached server's ``/v1/chat/completions`` over loopback
+    (agent tools execute, persona + memory apply, rolling history provides
+    context). Fallback: the legacy engine bridge when no server is attached.
+    Raises ``RuntimeError`` with an honest message on engine/HTTP failure.
+    """
+    messages = [*_history, {"role": "user", "content": query}]
+    port = _server_port
+    if port:
+        import httpx
+
+        try:
+            r = httpx.post(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                json={"messages": messages, "stream": False},
+                headers=_chat_headers(),
+                timeout=300.0,
+            )
+        except Exception as exc:  # noqa: BLE001 — honest transport failure
+            raise RuntimeError(f"server chat unreachable on port {port}: {exc}") from exc
+        if r.status_code != 200:
+            detail = ""
+            try:
+                detail = str(r.json().get("detail", ""))[:200]
+            except Exception:
+                detail = (r.text or "")[:200]
+            raise RuntimeError(f"chat HTTP {r.status_code}: {detail}")
+        data = r.json()
+        content = ""
+        try:
+            content = str(data["choices"][0]["message"]["content"] or "")
+        except Exception:
+            content = str(data.get("content") or data.get("text") or "")
+        return content.strip()
+    # Legacy fallback: the in-process engine bridge (no tools, no history).
+    from walmai import automation
+
+    if not automation.bridge.ready:
+        raise RuntimeError("engine bridge not initialised")
+    return automation.bridge.ask(query) or ""
 
 # DeskDive ports -----------------------------------------------------------
 # Physical takeover: a real mouse click or keypress while the AI is thinking
@@ -112,6 +205,7 @@ def start(max_minutes: float = 10.0, screen: bool | None = None) -> dict[str, An
             }
         )
         _turns.clear()
+        _history.clear()  # a new session starts with clean context
         _thread = threading.Thread(target=_run, args=(float(max_minutes or 0),), daemon=True, name="conversation")
         _thread.start()
         return status()
@@ -242,6 +336,13 @@ def _run(max_minutes: float) -> None:
                 orb_state.set_state("idle")
                 if errors >= _MAX_CONSECUTIVE_ERRORS:
                     _set(running=False, stopped_reason=f"microphone failed {errors}x: {exc}")
+                    try:
+                        # Honest overlay: the mic is dead — show the error state
+                        # (it clears by itself when the always-listening watchdog
+                        # gets the loop running again).
+                        orb_state.set_state("error")
+                    except Exception:
+                        pass
                     break
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 15.0)
@@ -276,14 +377,17 @@ def _run(max_minutes: float) -> None:
             orb_state.set_state("thinking")
             reply = ""
             try:
-                from walmai import automation
-
-                if automation.bridge.ready:
-                    reply = automation.bridge.ask(query) or ""
+                # Full agent pipeline (server chat route): the tools in the
+                # answer EXECUTE — spoken commands perform, not just describe.
+                reply = ask_engine(query)
             except Exception as exc:  # noqa: BLE001 — engine failure is a turn, not a crash
                 reply = ""
                 _set(error=f"engine: {type(exc).__name__}: {exc}")
             if reply:
+                # Rolling session context for follow-ups / spoken confirmations
+                # (the raw utterance, never the screen-context appendix).
+                _history.append({"role": "user", "content": text})
+                _history.append({"role": "assistant", "content": reply})
                 with _lock:
                     # fill the reply into the turn we just recorded
                     if _turns:

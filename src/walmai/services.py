@@ -173,6 +173,26 @@ def _read_walmai_state() -> dict | None:
     return read_state()
 
 
+def current_api_port() -> int:
+    """The port the live WalmAI server reports (state file), else config.
+
+    The desktop shell's voice toggles and the always-listening watchdog talk
+    to the SERVER process over HTTP — the engine (and therefore the agent
+    that performs commands) lives there, not in the shell. The server may
+    have bound a different port than the config default (in-use fallback),
+    so the state file wins when it exists.
+    """
+    from walmai.config import load_config
+
+    state = _read_walmai_state()
+    if state and state.get("port"):
+        try:
+            return int(state["port"])
+        except (TypeError, ValueError):
+            pass
+    return int(load_config().server.port)
+
+
 def _npm_command(port: int) -> list[str]:
     """Command that starts the HUD dev server.
 

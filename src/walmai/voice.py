@@ -642,11 +642,20 @@ def record_until_silence(
 
 
 def listen_once(language: str | None = None) -> str:
-    """Record one utterance from the mic and transcribe it."""
+    """Record one utterance from the mic and transcribe it.
+
+    Pure silence never reaches the model: with an always-hot mic that skip is
+    what keeps whisper from hallucinating words out of room tone (every quiet
+    minute would otherwise become a junk "command") — and it saves the CPU.
+    The threshold matches ``record_until_silence``'s silence detection.
+    """
     from walmai import orb_state
 
     orb_state.set_state("hearing")
     audio, sr = record_until_silence()
+    if audio.size == 0 or float(np.max(np.abs(audio))) < 0.01:
+        orb_state.set_state("idle")
+        return ""
     orb_state.set_state("thinking")
     try:
         return transcribe(audio, sr, language=language)

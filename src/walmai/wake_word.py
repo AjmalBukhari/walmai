@@ -7,8 +7,9 @@ Pipeline (all on-system, no cloud):
 
 Default activation (``_default_activate``) is the full voice-command loop:
 orb goes *hearing*, the utterance is recorded until silence, transcribed
-(faster-whisper / VoiceStudio), answered through the persona bridge
-(``automation.bridge.ask``) and spoken back (edge-tts / VoiceStudio).
+(faster-whisper / VoiceStudio), answered through the agent chat pipeline
+(``conversation.ask_engine`` — tools execute, so spoken commands perform)
+and spoken back (edge-tts / VoiceStudio).
 
 Model files live in ``<WALMAI_HOME>/models/openwakeword/`` (downloaded on
 demand from the openWakeWord GitHub release); custom trained models can be
@@ -193,9 +194,11 @@ def _default_activate(model_name: str) -> None:
             return
         orb_state.set_state("thinking")
         try:
-            from walmai import automation
+            # Same pipeline as the conversation loop: the agent's tools
+            # execute, so a spoken command performs instead of describing.
+            from walmai.conversation import ask_engine
 
-            reply = automation.bridge.ask(text) if automation.bridge.ready else ""
+            reply = ask_engine(text)
         except Exception:
             reply = ""
         if reply:

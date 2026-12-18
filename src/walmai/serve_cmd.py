@@ -368,6 +368,14 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
         bind_port = chosen
 
     _record_state(bind_host, bind_port)
+
+    # Voice-loop wiring: conversation/wake-word turns ride THIS server's chat
+    # pipeline (the agent's tools execute spoken commands). Hand the loop the
+    # bound port before uvicorn starts serving.
+    from walmai import conversation as _conversation
+
+    _conversation.attach_server(bind_port)
+
     console.print(
         f"[green bold]WalmAI API server[/green bold] — [bold]{branding.get_name()}[/bold]\n"
         f"  Engine: [cyan]{engine_name}[/cyan]\n"

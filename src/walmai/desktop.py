@@ -8,7 +8,8 @@ The desktop experience, in three pieces:
   app window, not a browser tab: titled with the user's AI name, showing the
   WalmAI app (chat / voice / settings).
 * **Overlay circle** — Ultron's orb, ported (``orb_widget.py``): the churning
-  red web with the AI's name under it. Click opens the app, drag moves it.
+  red web with the AI's name under it. Fixed at the TOP CENTRE of the screen;
+  click opens the app.
 * **Tray** — right-click menu: open the app, rename the AI, voice mode,
   start with Windows, quit.
 
@@ -38,6 +39,24 @@ def _spawn_console(args: list[str]) -> None:
         subprocess.Popen(["cmd", "/k", _venv_script(args[0]), *args[1:]], cwd=str(ROOT))
     else:
         subprocess.Popen(args, cwd=str(ROOT))
+
+
+def _listen_decision(always_on: bool, running: bool, stopped_reason: str, owned: bool = False) -> str:
+    """What the always-listening watchdog should do right now.
+
+    ``start`` — the loop should be running but is not, and its last stop was
+    NOT a deliberate user stop (a failure/crash: retry, so a re-plugged mic or
+    a returned provider recovers on its own). ``stop`` — always-listening was
+    turned off while a loop THIS watchdog started is running (a user-managed
+    loop is never killed behind their back). ``none`` — nothing to do.
+    """
+    if not always_on:
+        return "stop" if (running and owned) else "none"
+    if running:
+        return "none"
+    from walmai.conversation import is_explicit_stop
+
+    return "start" if not is_explicit_stop(stopped_reason) else "none"
 
 
 class _WindowApi:
@@ -237,6 +256,83 @@ def main(argv: list[str] | None = None) -> None:
     # Shared window handle: the orb, tray and update worker all reach the
     # pywebview window through this list (populated once the window exists).
     win_ref: list = []
+    tray_ref: list = []
+
+    # ---- 2b. Server-call helpers (voice toggles + always-listening) --------
+    # Defined BEFORE the watchdog/orb threads so every background thread can
+    # safely reference them from its first iteration.
+
+    from walmai import hotkeys as hotkeys_mod
+
+    def _server_call(method: str, path: str, body: dict | None = None) -> dict | None:
+        """Call the WalmAI server's own API; return the JSON body (None on
+        failure). The voice loops live in the SERVER process — that's where
+        the engine (and the agent that performs commands) is configured — so
+        tray toggles steer the server, never the shell."""
+        try:
+            import httpx
+
+            url = f"http://127.0.0.1:{services.current_api_port()}{path}"
+            r = httpx.get(url, timeout=5) if method == "get" else httpx.post(url, json=body or {}, timeout=15)
+            if r.status_code >= 400:
+                return None
+            return r.json()
+        except Exception:
+            return None
+
+    def _voice_running(kind: str) -> bool:
+        """kind: ``wake`` | ``conversation`` — live status from the server."""
+        st = _server_call("get", f"/v1/walmai/{kind}/status")
+        return bool(st and st.get("running"))
+
+    def _tray_notify(title: str, msg: str) -> None:
+        try:
+            tray = tray_ref[0] if tray_ref else None
+            if tray is not None:
+                tray.notify(msg, title)
+        except Exception:
+            pass
+
+    def toggle_wake_word() -> None:
+        """Tray toggle: start/stop the offline wake-word listener (server-side —
+        its activation answers through the live engine, which only the server
+        process has)."""
+        if _voice_running("wake"):
+            _server_call("post", "/v1/walmai/wake/stop")
+        elif _server_call("post", "/v1/walmai/wake/start", {}) is None:
+            _tray_notify(
+                "Wake-word listening",
+                "Could not start — check Settings → Identity (openwakeword + model).",
+            )
+
+    def toggle_conversation() -> None:
+        """Tray toggle: start/stop the hands-free conversation loop (server-side)."""
+        if _voice_running("conversation"):
+            _server_call("post", "/v1/walmai/conversation/stop")
+        elif _server_call("post", "/v1/walmai/conversation/start", {"max_minutes": 0}) is None:
+            _tray_notify("Conversation mode", "Could not start — is the WalmAI server running?")
+
+    def toggle_always_listening() -> None:
+        """Tray toggle: the mic stays hot — the AI hears every utterance and
+        acts on it. The always-listening watchdog starts/stops the server-side
+        conversation loop to match; a deliberate stop (stop phrase, tray, API)
+        is respected until the user starts it again."""
+        try:
+            from walmai.config import load_config, save_config
+
+            cfg = load_config()
+            cfg.desktop.always_listening = not cfg.desktop.always_listening
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _always_listening_on() -> bool:
+        try:
+            from walmai.config import load_config
+
+            return bool(load_config().desktop.always_listening)
+        except Exception:
+            return False
 
     # ---- 3. Overlay circle: Ultron's orb ---------------------------------
     from walmai.orb_widget import OrbWidget
@@ -286,6 +382,57 @@ def main(argv: list[str] | None = None) -> None:
             time.sleep(1.0)
 
     threading.Thread(target=_watch_orb_color, daemon=True, name="orb-color-watch").start()
+
+    # ---- 3.4b Always-listening watchdog ------------------------------------
+    # With desktop.always_listening on (the default), the mic stays hot: this
+    # thread keeps the server-side conversation loop running — it starts the
+    # loop at boot, resurrects it after failures (a re-plugged mic, a provider
+    # that came back), and stops it the moment the setting is turned off.
+    # `owned` tracks that the loop was started BY this watchdog, so a
+    # user-managed loop is never killed behind the user's back. A deliberate
+    # stop (stop phrase / tray / API) is respected: no resurrection.
+    def _watch_always_listening() -> None:
+        wait_s = 5.0
+        starts = 0
+        owned = False
+        last_running = False
+        while not stop_event.is_set():
+            always_on = _always_listening_on()
+            st = _server_call("get", "/v1/walmai/conversation/status")
+            if st is None:
+                # Server booting or restarting — back off gently and retry.
+                wait_s = min(wait_s * 2, 30.0)
+                if stop_event.wait(wait_s):
+                    return
+                continue
+            running = bool(st.get("running"))
+            if not running:
+                owned = False
+            action = _listen_decision(always_on, running, str(st.get("stopped_reason", "")), owned)
+            if action == "start":
+                res = _server_call("post", "/v1/walmai/conversation/start", {"max_minutes": 0})
+                if res is None:
+                    wait_s = min(wait_s * 2, 30.0)  # server not answering yet
+                else:
+                    owned = True
+                    starts += 1
+                    # Exponential retry backoff for a dead mic (the loop stops
+                    # itself after 5 failures): 5 → 10 → 20 → 40 → 60 s cap.
+                    wait_s = min(60.0, 5.0 * (2 ** min(starts, 4)))
+            elif action == "stop":
+                _server_call("post", "/v1/walmai/conversation/stop")
+                owned = False
+                starts = 0
+                wait_s = 5.0
+            else:
+                if running and last_running:
+                    starts = 0  # sustained: genuinely healthy
+                wait_s = 5.0
+            last_running = running
+            if stop_event.wait(wait_s):
+                return
+
+    threading.Thread(target=_watch_always_listening, daemon=True, name="always-listen").start()
 
     # ---- 3.5 Self-update worker -------------------------------------------
     # Checks the user's GitHub repo every update.check_interval_min (and once
@@ -351,7 +498,6 @@ def main(argv: list[str] | None = None) -> None:
     threading.Thread(target=_watch_updates, daemon=True, name="update-watch").start()
 
     # ---- 4. Tray ---------------------------------------------------------
-    tray_ref: list = []
 
     def open_app() -> None:
         _show_window(win_ref[0])
@@ -364,24 +510,6 @@ def main(argv: list[str] | None = None) -> None:
 
     def toggle_autostart() -> None:
         services.set_autostart(not services.autostart_on())
-
-    from walmai import conversation as conversation_mod
-    from walmai import hotkeys as hotkeys_mod
-    from walmai import wake_word as wake_word_mod
-
-    def toggle_wake_word() -> None:
-        """Tray toggle: start/stop the offline wake-word listener."""
-        if wake_word_mod.status().get("running"):
-            wake_word_mod.stop()
-        else:
-            wake_word_mod.start()
-
-    def toggle_conversation() -> None:
-        """Tray toggle: start/stop the server-driven conversation loop."""
-        if conversation_mod.status().get("running"):
-            conversation_mod.stop()
-        else:
-            conversation_mod.start()
 
     def toggle_click_through() -> None:
         """Tray toggle: mouse clicks pass through the orb to the desktop (DeskDive HUD exclusion)."""
@@ -440,14 +568,19 @@ def main(argv: list[str] | None = None) -> None:
             pystray.MenuItem(f"Open {name}", open_app, default=True),
             *cli_items,
             pystray.MenuItem(
+                "Always listening (act on your voice)",
+                toggle_always_listening,
+                checked=lambda item: _always_listening_on(),
+            ),
+            pystray.MenuItem(
                 "Wake-word listening",
                 toggle_wake_word,
-                checked=lambda item: wake_word_mod.status().get("running", False),
+                checked=lambda item: _voice_running("wake"),
             ),
             pystray.MenuItem(
                 "Conversation mode",
                 toggle_conversation,
-                checked=lambda item: conversation_mod.status().get("running", False),
+                checked=lambda item: _voice_running("conversation"),
             ),
             pystray.MenuItem(
                 "Orb click-through",

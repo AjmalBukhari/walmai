@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "walmai"
-version = "0.15.0"
+version = "0.16.0"
 description = "WalmAI — a personal voice AI assistant: OpenJarvis brain + OpenUltron voice, with your own AI name"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

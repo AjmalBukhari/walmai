@@ -3,6 +3,48 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.16.0] — 2026-12-18
+
+### Added
+- **Always-listening voice mode (the default)**: with the mic hot, JARVIS
+  hears every utterance and *performs* it — DeskDive/Skydive-style, no wake
+  word needed. A new desktop watchdog keeps the server-side conversation
+  loop running: it starts at boot, resurrects after failures (a re-plugged
+  mic or a returned provider recovers on its own, with exponential backoff),
+  and stops the moment the setting is turned off. A deliberate stop (stop
+  phrase / tray / API) is always respected — never resurrected. Toggle:
+  `desktop.always_listening` (default on) or the tray's **Always listening**
+  item.
+- **Voice turns now ride the full agent pipeline**: each spoken turn is
+  posted to the server's own `/v1/chat/completions` (the exact route the UI
+  uses) — the agent's tools EXECUTE, so spoken commands perform (open apps,
+  control the system, search…) instead of returning raw text. A rolling
+  session history gives follow-ups and spoken confirmations ("yes do it")
+  their context. Wake-word activation upgraded to the same pipeline. Without
+  an attached server the loop honestly falls back to the text-only bridge.
+- **Tray voice toggles steer the server** (where the engine lives) instead
+  of running dead-in-the-water loops in the shell process; failures raise a
+  tray notification instead of failing silently.
+
+### Changed
+- **The overlay orb is fixed at the TOP CENTRE of the screen**: no more
+  dragging or saved position — it always lives at the same place and
+  re-centres itself on every show (resolution changes snap it back).
+- **Whisper never sees pure silence**: an always-hot mic would otherwise
+  feed room tone to the model, which hallucinates words into junk
+  "commands"; silent captures now return empty before transcription (also
+  saves CPU).
+
+### Fixed
+- **Honest mic failure**: when the loop stops after repeated microphone
+  errors the orb shows the *error* state (it clears by itself once the
+  watchdog gets the loop running again) instead of pretending to idle.
+
+### Tests
+- pytest +26 (orb top-centre geometry, watchdog decisions, ask_engine
+  pipeline + history + honest errors, loop integration with context,
+  silence skip, wake-word activation); suite 305.
+
 ## [0.15.0] — 2026-12-17
 
 ### Added

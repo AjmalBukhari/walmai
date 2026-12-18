@@ -18,7 +18,9 @@ smooth luminance ramp, so faint background pixels dissolve INTO the key
 colour — no black box, no hard edge around the orb (the old near-black
 threshold left mid-dark haze pixels visible as a black rectangle).
 
-Click = open the app. Drag = move. Right-click = menu. Esc = hide.
+Fixed at the TOP CENTER of the screen (v0.16.0): no dragging, no saved
+position — the orb always lives at the same place, re-centred on every show.
+Click = open the app. Right-click = menu. Esc = hide.
 """
 
 from __future__ import annotations
@@ -60,6 +62,19 @@ def parse_hex_rgb(hexstr: str) -> tuple[int, int, int] | None:
         return None
     v = int(m.group(1), 16)
     return ((v >> 16) & 255, (v >> 8) & 255, v & 255)
+
+
+def top_center_pos(size: int, vx: int, vy: int, vw: int, margin: int = 14) -> tuple[int, int]:
+    """Top-centre position for an overlay *size* px wide inside the virtual
+    screen rect ``(vx, vy, vw, ...)`` — the orb's fixed home (v0.16.0).
+
+    Pure arithmetic (testable without a display): horizontally centred on the
+    virtual desktop, *margin* px below its top edge. A rect narrower than the
+    orb clamps to the origin so the orb can never leave the screen.
+    """
+    x = vx + max(0, (vw - size) // 2)
+    y = vy + margin
+    return x, y
 
 
 def theme_colors(base: tuple[int, int, int]) -> dict[str, tuple[int, int, int]]:
@@ -252,7 +267,8 @@ ALPHA = {
 class OrbWidget:
     """Small always-on-top orb with the AI's name under it.
 
-    Click = open the app, drag = move, right-click = menu, Esc = hide.
+    Fixed at the top centre of the screen. Click = open the app,
+    right-click = menu, Esc = hide.
     ``set_state`` is thread-safe; frames are pre-rendered in a background
     thread because rendering all looks takes a few seconds.
 
@@ -292,7 +308,6 @@ class OrbWidget:
         self.state = "idle"
         self._last_esc = 0.0
         self.pil: dict[str, list] = {}
-        self._press = None
         self._frame_idx = 0
         # Tk objects — created on the orb thread inside run(), never here.
         self.root = None
@@ -333,6 +348,10 @@ class OrbWidget:
             pass
 
     def _deiconify(self) -> None:
+        try:
+            self._place_top_center()
+        except Exception:
+            pass
         try:
             self.win.deiconify()
         except Exception:
@@ -381,7 +400,6 @@ class OrbWidget:
             self.on_open()
 
     def _hide(self) -> None:
-        self._save_pos()
         self.win.withdraw()
         if self.on_hide:
             self.on_hide()
@@ -433,53 +451,35 @@ class OrbWidget:
         except Exception:
             pass
 
-    def _down(self, e) -> None:
-        self._press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
+    def _click(self, _e) -> None:
+        """Left release on the orb = open the app (the orb itself is fixed:
+        top centre — v0.16.0 removed drag-to-move for a stable home)."""
+        self.win.deiconify()
+        self._open()
 
-    def _drag(self, e) -> None:
-        if not self._press:
-            return
-        x0, y0, wx, wy, moved = self._press
-        dx, dy = e.x_root - x0, e.y_root - y0
-        if moved or abs(dx) + abs(dy) > 4:
-            self._press[4] = True
-            self.win.geometry(f"+{wx + dx}+{wy + dy}")
+    def _place_top_center(self) -> None:
+        """(Re)place the orb at the top centre of the virtual screen.
 
-    def _up(self, e) -> None:
-        was_drag = self._press and self._press[4]
-        self._press = None
-        if not was_drag:
-            self.win.deiconify()
-            self._open()
-        self._save_pos()
-
-    def _save_pos(self) -> None:
+        Re-placed on every show, so a resolution change (monitor plug/unplug,
+        sleep/wake, DPI shift) snaps the orb back to centre instead of leaving
+        it stranded off-screen.
+        """
+        vx, vy, vw = 0, 0, self.SIZE + 24
         try:
-            import json
+            import ctypes
 
-            from walmai.config import state_dir
-
-            p = state_dir() / "orb-pos.json"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(
-                json.dumps([self.win.winfo_x(), self.win.winfo_y()]), encoding="utf-8"
-            )
+            m = ctypes.windll.user32.GetSystemMetrics
+            vx, vy, vw = m(76), m(77), m(78)
+        except Exception:
+            try:
+                vw = self.root.winfo_screenwidth()
+            except Exception:
+                pass
+        x, y = top_center_pos(self.SIZE, vx, vy, vw)
+        try:
+            self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
         except Exception:
             pass
-
-    def _load_pos(self):
-        try:
-            import json
-
-            from walmai.config import state_dir
-
-            p = state_dir() / "orb-pos.json"
-            if p.exists():
-                pos = json.loads(p.read_text(encoding="utf-8"))
-                return tuple(pos)
-        except Exception:
-            pass
-        return None
 
     # -- public API ----------------------------------------------------------------
     def set_state(self, state: str) -> None:
@@ -556,18 +556,7 @@ class OrbWidget:
             self.SIZE // 2, ty, text=self.label,
             fill="#%02x%02x%02x" % self._colors["idle"], font=font,
         )
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x, y = self._load_pos() or (sw - self.SIZE - 24, sh - self.SIZE - 90)
-        try:
-            import ctypes
-
-            m = ctypes.windll.user32.GetSystemMetrics
-            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
-            x = min(max(vx, x), vx + vw - self.SIZE)
-            y = min(max(vy, y), vy + vh - self.SIZE)
-        except Exception:
-            pass
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        self._place_top_center()
 
         menu = tk.Menu(self.win, tearoff=0)
         menu.add_command(label=f"Open {self.label}", command=self._open)
@@ -577,9 +566,7 @@ class OrbWidget:
         )
         menu.add_command(label="Hide orb", command=self._hide)
         for ev, fn in (
-            ("<ButtonPress-1>", self._down),
-            ("<B1-Motion>", self._drag),
-            ("<ButtonRelease-1>", self._up),
+            ("<ButtonRelease-1>", self._click),
             ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
         ):
             self.canvas.bind(ev, fn)
