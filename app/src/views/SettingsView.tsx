@@ -110,7 +110,7 @@ export function SettingsView({
           <div className="panel">
             <h2 className="panel-title">About</h2>
             <p className="setup-sub">
-              WalmAI combines OpenJarvis (brain) and OpenUltron (voice layer),
+              WalmAI is your personal local-first AI assistant,
               running fully local on your devices. Interface design follows the
               unslop skill by Damir Sokolovsky (CC BY 4.0).
             </p>

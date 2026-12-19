@@ -1,7 +1,7 @@
-"""Speech bridge: WalmAI voice behind OpenUltron's /v1/speech contract.
+"""Speech bridge: WalmAI voice behind WalmAI's /v1/speech contract.
 
 Covers the adapter contract (synthesize/transcribe/health/last_error) and,
-when OpenUltron is importable, the real routes end-to-end via TestClient.
+when WalmAI is importable, the real routes end-to-end via TestClient.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from walmai import speech_bridge, ultron_mount, voice
+from walmai import speech_bridge, voice
 from walmai.speech_bridge import WalmSpeechBackend, _speed_to_rate, wire
 
 
@@ -104,65 +104,12 @@ def test_wire_sets_app_state():
 
 
 # ---------------------------------------------------------------------------
-# End-to-end through OpenUltron's real speech routes (when importable)
-# ---------------------------------------------------------------------------
+# End-to-end through a minimal FastAPI app
+def test_speech_bridge_wires_app_state():
+    from fastapi import FastAPI
 
-ultron_mount.ensure_on_path()
-_api_routes = pytest.importorskip("ultron.server.api_routes", reason="OpenUltron not importable")
-fastapi = pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient  # noqa: E402
-
-
-def _fake_ultron_config():
-    # voice_preferences reads .speech.{tts_backend,voice_id,voice_speed}
-    return SimpleNamespace(
-        speech=SimpleNamespace(tts_backend="walmai", voice_id="", voice_speed=1.0)
-    )
-
-
-@pytest.fixture()
-def speech_client():
-    app = fastapi.FastAPI()
-    app.include_router(_api_routes.speech_router)
+    app = FastAPI()
     speech_bridge.wire(app)
-    app.state.config = _fake_ultron_config()
-    return TestClient(app)
-
-
-def test_e2e_speech_health(speech_client):
-    r = speech_client.get("/v1/speech/health")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["available"] is True  # win32 SAPI floor on this box
-    assert body["backend"] == "walmai"
-
-
-def test_e2e_tts_health(speech_client):
-    r = speech_client.get("/v1/speech/tts/health")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["available"] is True
-    assert body["backend"] == "walmai"
-
-
-def test_e2e_synthesize_route(speech_client, monkeypatch):
-    def fake_synth(text, voice=None, rate=None, pitch=None):
-        return np.zeros(800, dtype=np.float32), 16000
-
-    monkeypatch.setattr(voice, "synth", fake_synth)
-    r = speech_client.post("/v1/speech/synthesize", json={"text": "hello"})
-    assert r.status_code == 200
-    assert r.content[:4] == b"RIFF"
-    assert r.headers["x-sample-rate"] == "16000"
-
-
-def test_e2e_transcribe_route(speech_client, monkeypatch):
-    monkeypatch.setattr(voice, "get_stt", lambda: _FakeModel())
-    wav = voice.wav_bytes(np.zeros(8000, dtype=np.float32), 16000)
-    r = speech_client.post(
-        "/v1/speech/transcribe", files={"file": ("a.wav", wav, "audio/wav")}
-    )
-    assert r.status_code == 200
-    body = r.json()
-    assert body["text"] == "hello world"
-    assert body["language"] == "en"
+    assert isinstance(app.state.speech_backend, speech_bridge.WalmSpeechBackend)
+    assert isinstance(app.state.tts_backend, speech_bridge.WalmSpeechBackend)
+    assert app.state.tts_resolved is True

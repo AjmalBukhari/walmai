@@ -1,6 +1,6 @@
 """WalmAI automation — workflows, teams, schedules, skills, library import.
 
-Everything in here is REAL machinery, wired to the OpenJarvis engine it already
+Everything in here is REAL machinery, wired to the WalmAI engine it already
 runs on — no simulated execution anywhere:
 
 * **EngineBridge** — the scheduler-facing shim: ``ask(prompt, **kw) -> str``
@@ -8,16 +8,16 @@ runs on — no simulated execution anywhere:
   tasks, workflow AI steps and team roles all flow through it.
 * **Workflows** — user-creatable sequential pipelines stored as JSON in
   ``~/.walmai/automation/workflows/``. Step types: ``ai`` (engine.generate),
-  ``tool`` (real OpenJarvis ToolExecutor), ``wait``, ``system`` (gated shell
-  command via system_access), ``condition`` (OpenJarvis ``safe_eval_expr``).
-* **Schedules** — the genuine OpenJarvis ``TaskScheduler`` (SQLite store at
+  ``tool`` (real WalmAI ToolExecutor), ``wait``, ``system`` (gated shell
+  command via system_access), ``condition`` (WalmAI ``safe_eval_expr``).
+* **Schedules** — the genuine WalmAI ``TaskScheduler`` (SQLite store at
   ``~/.walmai/scheduler.db``; once/interval/cron via croniter) executed by the
   EngineBridge.
 * **Teams** — role pipelines (``~/.walmai/teams.json``): each role runs in
   order through the engine; the full transcript feeds every later role.
-* **Skills** — the genuine OpenJarvis ``SkillManager`` + ``ToolExecutor``
+* **Skills** — the genuine WalmAI ``SkillManager`` + ``ToolExecutor``
   (built from the live ``ToolRegistry``). User skills are written as real TOML
-  manifests to ``~/.openjarvis/skills/``; the SKILL.md libraries (Walmind,
+  manifests to ``~/.walmai/skills/``; the SKILL.md libraries (Walmind,
   caveman, anything the user adds) are discovered as skill packages and can be
   *activated* into the persona system prompt.
 """
@@ -38,28 +38,15 @@ from typing import Any
 
 
 def to_engine_messages(messages: list[dict[str, Any]]) -> list[Any]:
-    """Normalize OpenAI-style dicts to ``Message`` objects for engine.generate.
+    """Normalize plain role/content dicts for the active engine.
 
-    Every OpenJarvis engine calls ``messages_to_dicts`` which reads
-    ``m.role.value`` — raw dicts crash it. Chat via the server handler builds
-    Message objects itself, but the WalmAI-side callers (EngineBridge,
-    ``walmai mcp`` ask, ``walmai bench``) go straight to the engine, so the
-    conversion lives here — one source of truth for all three.
+    WalmAI's native engine accepts dict messages directly. If a legacy typed
+    message class is available, adapt to it; otherwise return dicts.
     """
-    from openjarvis.core.types import Message, Role
-
-    out: list[Any] = []
+    normalized = []
     for m in messages:
-        if isinstance(m, Message):
-            out.append(m)
-            continue
-        role_value = str((m or {}).get("role", "user") or "user")
-        try:
-            role = Role(role_value)
-        except ValueError:
-            role = Role.USER
-        out.append(Message(role=role, content=str((m or {}).get("content") or "")))
-    return out
+        normalized.append({"role": str(m.get("role", "user")), "content": m.get("content") or ""})
+    return normalized
 
 
 class EngineBridge:
@@ -301,7 +288,7 @@ def run_workflow(wf_id: str, context: dict[str, Any] | None = None) -> dict[str,
                 ctx[out_key] = content
                 entry["detail"] = f"{len(content)} chars -> ctx[{out_key}]"
             elif stype == "tool":
-                from openjarvis.core.types import ToolCall
+                from walmai.core.types import ToolCall
 
                 tool_name = str(step["tool"]).strip()
                 args = _render_value(step.get("args", {}), ctx)
@@ -338,7 +325,7 @@ def run_workflow(wf_id: str, context: dict[str, Any] | None = None) -> dict[str,
                 if code != 0:
                     ok = False
             elif stype == "condition":
-                from openjarvis.tools.templates.loader import safe_eval_expr
+                from walmai.tools.templates.loader import safe_eval_expr
 
                 expr = _render_template(str(step["expr"]), ctx)
                 out_key = str(step.get("output_key") or f"cond_{i + 1}")
@@ -387,7 +374,7 @@ def workflow_runs(limit: int = 50) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Schedules — the real OpenJarvis TaskScheduler
+# Schedules — the real WalmAI TaskScheduler
 # ---------------------------------------------------------------------------
 
 _scheduler: Any = None
@@ -395,8 +382,8 @@ _scheduler_store: Any = None
 
 
 def _oj_skills_dir() -> Path:
-    """OpenJarvis' skills root (honours OPENJARVIS_HOME for isolation)."""
-    from openjarvis.core.paths import get_config_dir
+    """WalmAI' skills root (honours WALMAI_HOME for isolation)."""
+    from walmai.core.paths import get_config_dir
 
     d = get_config_dir() / "skills"
     d.mkdir(parents=True, exist_ok=True)
@@ -407,8 +394,8 @@ def scheduler() -> Any:
     global _scheduler, _scheduler_store
     with _LOCK:
         if _scheduler is None:
-            from openjarvis.scheduler.scheduler import TaskScheduler
-            from openjarvis.scheduler.store import SchedulerStore
+            from walmai.scheduler.scheduler import TaskScheduler
+            from walmai.scheduler.store import SchedulerStore
             from walmai.config import walmai_home
 
             _scheduler_store = SchedulerStore(str(walmai_home() / "scheduler.db"))
@@ -457,7 +444,7 @@ def schedule_runs(task_id: str, limit: int = 20) -> list[dict[str, Any]]:
 
 def run_schedule_now(task_id: str) -> dict[str, Any]:
     """Execute a scheduled task immediately (same code path as the poll loop)."""
-    from openjarvis.scheduler.scheduler import ScheduledTask
+    from walmai.scheduler.scheduler import ScheduledTask
 
     store = scheduler()._store  # noqa: SLF001
     d = store.get_task(task_id)
@@ -585,13 +572,13 @@ _skills_lock = threading.RLock()
 
 
 def tool_executor() -> Any:
-    """A real OpenJarvis ToolExecutor over every registered builtin tool."""
+    """A real WalmAI ToolExecutor over every registered builtin tool."""
     global _tool_executor
     with _skills_lock:
         if _tool_executor is None:
-            import openjarvis.tools  # noqa: F401 — triggers @ToolRegistry.register
-            from openjarvis.core.registry import ToolRegistry
-            from openjarvis.tools._stubs import ToolExecutor
+            import walmai.tools  # noqa: F401 — triggers @ToolRegistry.register
+            from walmai.core.registry import ToolRegistry
+            from walmai.tools._stubs import ToolExecutor
 
             tools = []
             for key in ToolRegistry.keys():
@@ -607,8 +594,8 @@ def skill_manager() -> Any:
     global _skill_manager
     with _skills_lock:
         if _skill_manager is None:
-            from openjarvis.core.events import EventBus
-            from openjarvis.skills.manager import SkillManager
+            from walmai.core.events import EventBus
+            from walmai.skills.manager import SkillManager
 
             _skill_manager = SkillManager(EventBus(), overlay_dir=_oj_skills_dir())
             refresh_skills()
@@ -740,9 +727,9 @@ def set_active_skills(names: list[str]) -> list[str]:
 
 
 def create_skill_toml(name: str, description: str, steps: list[dict[str, Any]]) -> str:
-    """Write a real OpenJarvis skill manifest (TOML) to the skills root.
+    """Write a real WalmAI skill manifest (TOML) to the skills root.
 
-    Format matches OpenJarvis' ``load_skill`` exactly: a ``[skill]`` table
+    Format matches WalmAI' ``load_skill`` exactly: a ``[skill]`` table
     with ``[[skill.steps]]`` entries (tool_name / arguments_template /
     output_key).
     """

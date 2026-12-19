@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 
 def _hex_to_rgb(color: str) -> tuple[int, int, int]:
     c = color.lstrip("#")
@@ -10,9 +12,43 @@ def _hex_to_rgb(color: str) -> tuple[int, int, int]:
     return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
 
 
+def _find_logo() -> Path | None:
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[2] / "walmai.png",  # repo root
+        here.parents[1] / "walmai.png",
+        Path.cwd() / "walmai.png",
+    ]
+    # frozen bundle
+    try:
+        import sys
+        if getattr(sys, "frozen", False):
+            base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+            candidates.insert(0, base / "walmai.png")
+            candidates.insert(1, base / "frontend" / "dist" / "walmai.png")
+    except Exception:
+        pass
+    for c in candidates:
+        try:
+            if c.is_file():
+                return c
+        except Exception:
+            pass
+    return None
+
+
 def make_tray_icon(size: int = 64, color: str = "#e10600", letter: str = "W"):
-    """Render the tray/orb icon: a glowing neural sphere with the AI initial."""
+    """Render the tray icon. Uses walmai.png logo when available."""
     from PIL import Image, ImageDraw, ImageFont
+
+    logo = _find_logo()
+    if logo is not None:
+        try:
+            img = Image.open(logo).convert("RGBA")
+            img = img.resize((size, size), Image.LANCZOS)
+            return img
+        except Exception:
+            pass
 
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
@@ -40,7 +76,7 @@ def make_tray_icon(size: int = 64, color: str = "#e10600", letter: str = "W"):
     return img
 
 
-def make_orb_image(size: int = 120, color: str = "#e10600") -> Image.Image:  # type: ignore[name-defined]
+def make_orb_image(size: int = 120, color: str = "#e10600"):
     """A soft radial orb used by the tkinter floating window."""
     from PIL import Image, ImageDraw, ImageFilter
 

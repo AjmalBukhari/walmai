@@ -55,7 +55,7 @@ TTS streams first audio chunk before full synthesis; STT uses VAD chunking so
 mid-utterance partials can appear (budget-driven, not required for MVP).
 
 ### User Story 4 — Wake word (P3)
-Optional always-listening wake word (OpenUltron wake layer) hands off to STT.
+Optional always-listening wake word (WalmAI wake layer) hands off to STT.
 
 ## Latency Budgets (measure, then tighten)
 - STT round-trip (5s utterance): target ≤ 1.5s on dev hardware (int8, VAD).

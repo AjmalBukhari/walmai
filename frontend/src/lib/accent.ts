@@ -1,5 +1,5 @@
 /**
- * Accent colour schemes — the theme-colour-scheme option (OpenUltron-style).
+ * Accent colour schemes — the theme-colour-scheme option (WalmAI-style).
  *
  * Each scheme overrides the accent CSS custom properties on <html> so EVERY
  * WalmAI colour follows the pick: buttons, links, focus rings, bubbles, the

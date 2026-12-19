@@ -15,7 +15,7 @@ orb label, CLI strings, tray tooltip.
 carries the name; chat replies address the user accordingly.
 
 ### User Story 2 — Chat with persona (P1)
-User chats in the UI; replies stream from the local engine (OpenJarvis brain:
+User chats in the UI; replies stream from the local engine (WalmAI brain:
 engine selection, tools, agents) under a system prompt that embeds the AI name.
 
 **Independent test**: `POST /v1/chat/completions` (SSE) → non-empty streamed
@@ -31,13 +31,13 @@ TTS→STT round-trip must return the spoken text (verified in CI smoke).
 — every UI capability reachable headless.
 
 ### User Story 5 — Wake word (P3)
-Optional wake word triggers listening (OpenUltron wake layer).
+Optional wake word triggers listening (WalmAI wake layer).
 
 ## Functional Requirements
 - FR-1 Name is server-side state (`~/.walmai/config.toml`); UI never stores its own copy.
 - FR-2 Branding payload (`/v1/walmai/branding`) is the single source for every user-facing name string.
 - FR-3 STT route must not block the event loop (threadpool).
-- FR-4 Server auto-picks a free port; state in `~/.walmai/server.json`; never kills other apps' ports (8000/8001 belong to OpenUltron/user).
+- FR-4 Server auto-picks a free port; state in `~/.walmai/server.json`; never kills other apps' ports (8000/8001 belong to WalmAI/user).
 
 ## Success Criteria
 - SC-1: 20+ pytest contract tests green.
@@ -47,4 +47,4 @@ Optional wake word triggers listening (OpenUltron wake layer).
 
 ## Out of Scope (this spec)
 Voice engine choice/quality (→ 003), packaging/installers (→ 004/005),
-OpenUltron feature routers (savings/agents/data-sources — tracked in 006 backlog).
+WalmAI feature routers (savings/agents/data-sources — tracked in 006 backlog).

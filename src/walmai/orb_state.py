@@ -2,7 +2,7 @@
 
 File-based, same-machine: the WalmAI server (and CLI voice loop) write the
 current state to ``~/.walmai/orb-state.json``; the desktop orb widget polls
-it and reacts (Ultron's exact colours: idle/hearing/thinking/speaking).
+it and reacts (state colours: idle/hearing/thinking/speaking).
 
 Atomic writes + timestamps; ``get_state`` auto-idles stale *active* states so
 the orb can never freeze after a crash. Clients that know more than the

@@ -6,7 +6,7 @@ safe path to "the assistant always uses the skill library": no agent loop, no
 model function-calling, and the streaming response passes through byte-for-byte
 (only the request body is touched).
 
-Why the user message and not a system message: OpenJarvis' chat route treats
+Why the user message and not a system message: the chat route treats
 ANY caller-supplied system message as "the caller owns the prompt" and skips
 its ``SystemPromptBuilder`` — which would drop the persona's current-time
 section (and any persona files the user adds later). Appending to the last

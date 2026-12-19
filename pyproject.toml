@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "walmai"
 version = "0.17.3"
-description = "WalmAI — a personal voice AI assistant: OpenJarvis brain + OpenUltron voice, with your own AI name"
+description = "WalmAI - a personal local-first AI assistant with your own AI name"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "Apache-2.0" }
@@ -21,9 +21,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    # The brain: full OpenJarvis framework (agents, engine, memory, tools, evals)
-    "openjarvis",
-    # Core plumbing
+    # Core
     "click>=8",
     "rich>=13",
     "tomlkit>=0.12",
@@ -43,15 +41,13 @@ dependencies = [
     "faster-whisper>=1.0",
     "av>=11,<19",
     "sounddevice>=0.5",
-    # Vision: real-time camera object detection (NanoDet ONNX, CPU)
+    # Vision
     "opencv-python-headless>=4.9",
     "onnxruntime>=1.17",
-    # Desktop: global activate hotkey (desktop shortcut keys)
+    # Desktop
     "pynput>=1.7",
-    # Desktop shell
     "pystray>=0.19",
     "pillow>=10.0",
-    # Native desktop window (Edge Chromium / WebView2 on Windows)
     "pywebview>=5.0",
     "pythonnet>=3.0; sys_platform == 'win32'",
 ]
@@ -61,18 +57,8 @@ wakeword = ["openwakeword>=0.6"]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.4"]
 voice-cloud = ["openai>=1.30"]
 
-# The native memory extension (BM25/FAISS) built from the local OpenJarvis
-# Rust workspace. Kept in a dependency group so plain `uv sync` never strips
-# it: sync with `--group native` (see scripts/build-release.ps1 / README).
-[dependency-groups]
-native = ["openjarvis-rust"]
-
 [project.scripts]
 walmai = "walmai.cli:main"
-
-[tool.uv.sources]
-openjarvis = { path = "../OpenJarvis" }
-openjarvis-rust = { path = "../OpenJarvis/rust/crates/openjarvis-python" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/walmai"]
@@ -81,7 +67,7 @@ packages = ["src/walmai"]
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]

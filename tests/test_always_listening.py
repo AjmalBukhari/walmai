@@ -265,7 +265,7 @@ class TestAskEngine:
             return _FakeResponse(200, _chat_payload("ok"))
 
         monkeypatch.setattr(httpx, "post", fake_post)
-        monkeypatch.setenv("OPENJARVIS_API_KEY", "secret123")
+        monkeypatch.setenv("WALMAI_API_KEY", "secret123")
         attach_server(8123)
         ask_engine("hi")
         assert seen["headers"].get("Authorization") == "Bearer secret123"

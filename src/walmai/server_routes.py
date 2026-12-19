@@ -1,4 +1,4 @@
-"""WalmAI API routes — mounted onto the OpenJarvis FastAPI app.
+"""WalmAI API routes mounted onto the WalmAI FastAPI app.
 
 Endpoints (all under ``/v1/walmai``):
 
@@ -344,7 +344,6 @@ def info() -> JSONResponse:
     from walmai import config as wconfig
     from walmai import conversation as conversation_mod
     from walmai import hotkeys as hotkeys_mod
-    from walmai import ultron_mount
     from walmai import wake_word as wake_word_mod
 
     cfg = wconfig.load_config()
@@ -371,7 +370,6 @@ def info() -> JSONResponse:
             "tts_voice": vc.tts_voice,
             "tts_backend": voice.tts_backend_name(),
             "stt_backend": voice.stt_backend_name(),
-            "ultron_mount": ultron_mount.mount_report(),
         }
     )
 
@@ -773,58 +771,25 @@ def _engine_row(e: Any) -> dict[str, Any]:
 
 @router.get("/savings")
 def walmai_savings(request: Request) -> JSONResponse:
-    """What this session ACTUALLY cost — the honest replacement for the
-    default-provider rows in OpenJarvis's /v1/savings.
-
-    OpenJarvis computes hypothetical costs against a hardcoded fixture rate
-    card (GPT-5.6 Sol / Claude Fable 5 / Gemini 3.1 Pro). This route reports
-    only real data: per-engine call/token counts from the session telemetry,
-    measured energy (NVML-backed), $0 API cost for local inference, and the
-    actual cloud engines called when the session really used them.
-    """
-    from openjarvis.core.config import DEFAULT_CONFIG_DIR
-    from openjarvis.telemetry.aggregator import TelemetryAggregator
-
-    db_path = DEFAULT_CONFIG_DIR / "telemetry.db"
-    if not db_path.exists():
-        return JSONResponse(
-            {
-                "session": {"calls": 0, "tokens": 0, "energy_joules": 0.0},
-                "local": {"engines": [], "api_cost_usd": 0.0},
-                "cloud": {"engines": [], "calls": 0},
-                "models": [],
-            }
-        )
-    session_start = getattr(request.app.state, "session_start", None)
-    agg = TelemetryAggregator(db_path)
-    try:
-        s = agg.summary(since=session_start, current_methodology_only=True)
-    finally:
-        agg.close()
-    local = [e for e in s.per_engine if e.engine not in _CLOUD_ENGINES]
-    cloud = [e for e in s.per_engine if e.engine in _CLOUD_ENGINES]
+    """Basic local session stats (independent WalmAI mode)."""
     return JSONResponse(
         {
-            "session": {
-                "calls": s.total_calls,
-                "tokens": s.total_tokens,
-                "energy_joules": s.total_energy_joules,
-            },
+            "session": {"calls": 0, "tokens": 0, "energy_joules": 0.0},
             "local": {
-                "engines": [_engine_row(e) for e in local],
-                "api_cost_usd": 0.0,  # local inference has no API bill — a fact
+                "engines": [
+                    {
+                        "engine": getattr(request.app.state, "engine_name", ""),
+                        "model": getattr(request.app.state, "model", ""),
+                    }
+                ]
+                if getattr(request.app.state, "engine", None) is not None
+                else [],
+                "api_cost_usd": 0.0,
             },
-            "cloud": {
-                "engines": [_engine_row(e) for e in cloud],
-                "calls": sum(e.call_count for e in cloud),
-            },
-            "models": [
-                {"model": m.model_id, "calls": m.call_count, "tokens": m.total_tokens}
-                for m in s.per_model
-            ],
+            "cloud": {"engines": [], "calls": 0},
+            "models": [],
         }
     )
-
 
 # ---------------------------------------------------------------------------
 # Voice engine control — backend selection lives in config, applied live

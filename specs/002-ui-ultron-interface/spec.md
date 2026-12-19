@@ -3,9 +3,9 @@
 **Feature Branch**: `002-ui-ultron-interface` | **Created**: 2026-12-12 | **Status**: In progress
 
 ## Background
-Decision (user, 2026-12-12): WalmAI combines OpenJarvis + OpenUltron
-logic/features/settings, but the **interface is only like OpenUltron**. The
-OpenUltron frontend (React 19 + Vite + Tailwind 4 + shadcn, zinc/slate +
+Decision (user, 2026-12-12): WalmAI combines WalmAI + WalmAI
+logic/features/settings, but the **interface is only like WalmAI**. The
+WalmAI frontend (React 19 + Vite + Tailwind 4 + shadcn, zinc/slate +
 cyan, Chakra Petch) is adopted as the WalmAI UI, lives at `walmai/frontend/`.
 The earlier unslop-designed `walmai/app/` becomes legacy (kept for reference,
 not shipped).
@@ -17,7 +17,7 @@ Open the desktop app or mobile APK → Ultron sidebar layout → chat with the
 assistant; streaming replies, markdown, tool-call cards, mic input.
 
 **Independent test**: UI loads from WalmAI server; chat round-trip works with
-the OpenJarvis engine; name from NameSetupGate appears in title/wordmark.
+the WalmAI engine; name from NameSetupGate appears in title/wordmark.
 
 ### User Story 2 — First-run name gate (P1)
 NameSetupGate blocks until `/v1/walmai/name` is set; suggestions chips;
@@ -30,7 +30,7 @@ model list from `/v1/models`.
 ### User Story 4 — Ultron pages (P2)
 Dashboard/Agents/DataSources/Logs/UltronPage(orb) render against WalmAI
 server. Pages whose routers are not mounted show a graceful empty state —
-tracked in 006 backlog (mount OpenUltron routers).
+tracked in 006 backlog (mount WalmAI routers).
 
 ## Functional Requirements
 - FR-1 `services.py` FRONTEND points at `frontend/`; vite dev proxy target = WalmAI API port.
@@ -46,5 +46,5 @@ tracked in 006 backlog (mount OpenUltron routers).
 - SC-4: Zero telemetry requests observed in network log during a session.
 
 ## Out of Scope
-Voice engine quality (003), installers/signing (004/005/006), OpenUltron
+Voice engine quality (003), installers/signing (004/005/006), WalmAI
 router mounting (006 backlog).

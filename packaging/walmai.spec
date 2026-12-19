@@ -34,14 +34,14 @@ entry = os.path.join(src, "walmai", "frozen_main.py")
 
 # --- hidden imports -------------------------------------------------------
 hiddenimports = []
-for pkg in ("walmai", "openjarvis"):
+for pkg in ("walmai",):
     try:
         hiddenimports += collect_submodules(pkg)
     except Exception:
         pass
 # Native / extension / dynamically-imported modules the analysis cannot see.
 hiddenimports += [
-    "openjarvis_rust",
+
     "uvicorn",
     "fastapi",
     "python_multipart",
@@ -81,7 +81,7 @@ if os.path.isdir(dist_ui):
 for pkg in (
     "onnxruntime", "cv2", "scipy", "numpy", "ctranslate2",
     "tokenizers", "av", "sounddevice", "soundfile", "PIL", "webview",
-    "pythonnet", "openjarvis", "openjarvis_rust",
+    "pythonnet",
 ):
     try:
         datas += collect_data_files(pkg)

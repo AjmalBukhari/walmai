@@ -1,7 +1,7 @@
 """Automation backend tests — workflows, teams, schedules, skills, system access.
 
 Everything here is real machinery exercised against an isolated state dir
-(WALMAI_HOME + OPENJARVIS_HOME via conftest/module fixtures). No test moves
+(WALMAI_HOME + WALMAI_HOME via conftest/module fixtures). No test moves
 the user's mouse: system-control tests cover gating, audit and read-only
 actions (screenshot) only.
 """
@@ -13,8 +13,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def isolated_oj_home(tmp_path, monkeypatch):
-    """Isolate OpenJarvis state too (skills dir, config mirror)."""
-    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "oj-home"))
+    """Isolate WalmAI state too (skills dir, config mirror)."""
+    monkeypatch.setenv("WALMAI_HOME", str(tmp_path / "oj-home"))
     from walmai import automation
 
     automation._reset_state()
@@ -37,7 +37,7 @@ class FakeEngine:
 def _msg_content(m) -> str:
     """Content of a message in either wire shape (dict or Message object).
 
-    The bridge normalizes OpenAI-style dicts to OpenJarvis ``Message``
+    The bridge normalizes OpenAI-style dicts to WalmAI ``Message``
     objects before hitting the engine (v0.13.0), so tests must accept both.
     """
     if isinstance(m, dict):
@@ -124,7 +124,7 @@ def test_workflow_step_validation(bridged):
 
 
 def test_workflow_tool_wait_condition_steps(bridged):
-    import openjarvis.tools  # noqa: F401 — populate the registry
+    import walmai.tools  # noqa: F401 — populate the registry
     from walmai import automation
 
     automation.save_workflow(

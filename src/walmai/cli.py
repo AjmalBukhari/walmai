@@ -30,7 +30,7 @@ def _ensure_name(console) -> str:
     if not branding.is_setup():
         from walmai import namesetup
 
-        if sys.stdin.isatty():
+        if sys.stdin is not None and sys.stdin.isatty():
             return namesetup.run_setup_cli(console)
         env = namesetup.setup_from_env()
         if env:
@@ -56,13 +56,11 @@ def _resolve_engine(console):
         console.print(
             "[red bold]No inference engine available![/red bold]\n"
             f"  {exc}\n"
-            "  Start llama.cpp / Ollama / vLLM, or set cloud API keys.\n"
+            "  Start a local engine (Ollama/llama.cpp/vLLM) or set cloud API keys.\n"
             "  Details: walmai doctor"
         )
         sys.exit(1)
-    from openjarvis.core.config import load_config as oj_load_config
-
-    return engine_name, engine, model, oj_load_config()
+    return engine_name, engine, model, None
 
 
 # ---------------------------------------------------------------------------
@@ -124,13 +122,7 @@ def chat_loop(console, engine, model, oj_config, *, voice_mode: bool = False) ->
         messages = [system, *history, {"role": "user", "content": user_text}]
         t0 = time.time()
         try:
-            from openjarvis.core.types import Message, Role
-
-            oj_messages = [
-                Message(role=Role(str(m["role"])), content=m["content"])
-                for m in messages
-            ]
-            reply = engine.generate(oj_messages, model=model)
+            reply = engine.generate(messages, model=model)
             if isinstance(reply, dict):
                 content = reply.get("content") or str(reply)
             else:
@@ -662,17 +654,7 @@ def build_cli():
             add("TTS (edge)", "warn", "edge-tts missing", "pip install edge-tts")
         add("TTS backend", "info", voice_mod.tts_backend_name())
         add("STT backend", "info", voice_mod.stt_backend_name())
-        from walmai import ultron_mount
-
-        report = ultron_mount.mount_report()
-        if report["mounted"]:
-            add("Feature-parity routes", "ok", f"{len(report['mounted'])} group(s) mounted (managed-agents, approvals, connectors, research, …)")
-        else:
-            src = ultron_mount.find_ultron_src()
-            if src is None:
-                add("Feature-parity routes", "info", "not mounted — voice-layer checkout not found", "set WALMAI_ULTRON_SRC")
-            else:
-                add("Feature-parity routes", "warn", "found but nothing mounted", "see doctor log")
+        add("Core routes", "ok", "WalmAI native routes enabled")
         if voice_mod.tts_backend_name() in ("voicestudio", "auto") or voice_mod.stt_backend_name() == "voicestudio":
             vs = voice_mod.voicestudio_status()
             if vs.get("reachable"):

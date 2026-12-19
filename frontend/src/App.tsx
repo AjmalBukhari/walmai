@@ -196,7 +196,7 @@ export default function App() {
         </Route>
         {/* Merged into home (v0.10.0): the voice assistant lives on "/" now. */}
         <Route path="voice" element={<Navigate to="/" replace />} />
-        <Route path="ultron" element={<Navigate to="/" replace />} />
+        <Route path="legacy" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster position="bottom-right" />
       {commandPaletteOpen && <CommandPalette />}

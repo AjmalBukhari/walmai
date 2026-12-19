@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 // to the WalmAI API server, whatever port it auto-picked. No absolute API
 // URL ever reaches the browser.
 const apiTarget =
-  process.env.OPENJARVIS_VITE_PROXY_TARGET ||
+  process.env.WALMAI_VITE_PROXY_TARGET ||
   process.env.VITE_API_URL ||
   'http://127.0.0.1:8000';
 

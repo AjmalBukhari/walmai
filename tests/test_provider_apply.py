@@ -1,7 +1,7 @@
 """Settings → Models & Keys: one generic provider flow with live apply.
 
 Covers engine_resolve.build_engine (honest ``None`` for an unreachable
-provider — OpenJarvis get_engine health-checks over real HTTP and never
+provider — WalmAI get_engine health-checks over real HTTP and never
 substitutes for an explicit choice), apply_engine_to_app (state swap +
 automation re-bridge + MCP/CLI engine-cache clear), and the POST
 /inference/provider route (applied/apply_error honesty; the current engine
@@ -37,7 +37,7 @@ def test_build_engine_unreachable_provider_returns_none():
 
 
 def test_cloud_provider_env_key_mapping():
-    """Cloud selections map onto env keys the OpenJarvis cloud engine reads."""
+    """Cloud selections map onto env keys the WalmAI cloud engine reads."""
     from walmai import engine_resolve
 
     assert engine_resolve._CLOUD_ENV_KEYS["openai"] == "OPENAI_API_KEY"

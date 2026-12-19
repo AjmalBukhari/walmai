@@ -1,26 +1,12 @@
-"""WalmAI voice behind OpenUltron's speech contract (interface parity).
+"""WalmAI speech bridge.
 
-The shipped UI (OpenUltron frontend) talks to ``/v1/speech/*``:
-* ``POST /v1/speech/synthesize`` resolves a TTS backend via OpenUltron's
-  discovery (``app.state.tts_backend`` / ``tts_resolved``) and calls
-  ``backend.synthesize(text, voice_id=, speed=, output_format=)`` expecting a
-  result with ``.audio`` / ``.voice_id`` / ``.sample_rate``.
-* ``POST /v1/speech/transcribe`` + ``GET /v1/speech/health`` use
-  ``app.state.speech_backend`` and call ``backend.transcribe(audio_bytes,
-  format=, language=)`` expecting ``.text`` / ``.language`` / ``.confidence``
-  / ``.duration_seconds``, plus ``backend.health()`` / ``backend_id``.
+Provides the /v1/speech/* backend contract used by the WalmAI UI:
+* ``POST /v1/speech/synthesize`` -> TTS audio
+* ``POST /v1/speech/transcribe`` -> STT transcript
+* ``GET  /v1/speech/health`` -> backend health
 
-Instead of forking those routes, WalmAI plugs its own voice pipeline in behind
-the same contract — integration, not duplication (Constitution I). The adapter
-is wired in ``serve_cmd.py``:
-
-    app.state.speech_backend = WalmSpeechBackend()
-    app.state.tts_backend     = WalmSpeechBackend()
-    app.state.tts_resolved    = True   # skip OpenUltron's own discovery
-
-so the UI's voice engine ("ultron") speaks with WalmAI's voice: edge-tts +
-metallic FX (or VoiceStudio when configured), faster-whisper STT — the same
-pipeline the ``/v1/walmai/speak`` + ``/v1/walmai/stt`` routes use.
+The adapter is wired in ``serve_cmd.py`` by setting app.state.speech_backend and
+app.state.tts_backend to a WalmSpeechBackend instance.
 """
 
 from __future__ import annotations
@@ -40,7 +26,7 @@ def _record_error(exc: BaseException) -> None:
 
 
 class WalmSpeechBackend:
-    """Adapter: WalmAI voice pipeline ↔ OpenUltron speech backend contract."""
+    """Adapter: WalmAI voice pipeline for the UI speech contract."""
 
     backend_id = "walmai"
 
@@ -74,7 +60,7 @@ class WalmSpeechBackend:
     def transcribe(
         self,
         audio_bytes: bytes,
-        format: str = "wav",  # noqa: A002 — OpenUltron's contract keyword
+        format: str = "wav",  # noqa: A002 — speech contract keyword
         language: str | None = None,
     ) -> SimpleNamespace:
         """audio bytes -> transcript via faster-whisper (local, offline)."""
@@ -172,7 +158,7 @@ def _duration_seconds(audio_bytes: bytes) -> float:
 
 
 def wire(app) -> WalmSpeechBackend:
-    """Plug the adapter into an OpenJarvis/OpenUltron FastAPI app (idempotent)."""
+    """Plug the adapter into a WalmAI FastAPI app (idempotent)."""
     backend = WalmSpeechBackend()
     try:
         app.state.speech_backend = backend

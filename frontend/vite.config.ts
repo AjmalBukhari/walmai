@@ -14,7 +14,7 @@ const pkg = JSON.parse(readFileSync(path.resolve(import.meta.dirname, './package
 // stay on this device (see src/lib/store.ts and the /v1/savings endpoint).
 // ultron gui sets the proxy target without exposing an absolute API URL to the
 // browser, so requests stay on Vite's origin even on a custom frontend port.
-const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
+const apiTarget = process.env.WALMAI_VITE_PROXY_TARGET
   || process.env.VITE_API_URL
   || 'http://localhost:8000';
 

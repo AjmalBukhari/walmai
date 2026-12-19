@@ -100,11 +100,11 @@ def is_explicit_stop(stopped_reason: str) -> bool:
 
 
 def _chat_headers() -> dict[str, str]:
-    """Bearer header when a local OpenJarvis API key is configured (the UI
+    """Bearer header when a local API key is configured (the UI
     sends the same one); keyless local installs stay header-free."""
     import os
 
-    key = os.environ.get("OPENJARVIS_API_KEY", "").strip()
+    key = os.environ.get("WALMAI_API_KEY", "").strip()
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 

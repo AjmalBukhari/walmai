@@ -5,7 +5,7 @@
 ## User Scenarios & Testing
 
 ### User Story 1 — Trustworthy repo (P1)
-LICENSE (WalmAI's own), ATTRIBUTION.md ledger (OpenJarvis, OpenUltron,
+LICENSE (WalmAI's own), ATTRIBUTION.md ledger (WalmAI, WalmAI,
 unslop, voicestudio, spec-kit + licenses/versions), CHANGELOG.md, semver tags.
 
 ### User Story 2 — Safe defaults (P1)
@@ -18,7 +18,7 @@ auth option for the server.
 orb-state bridge test, STT route test (monkeypatched transcriber).
 
 ### User Story 4 — Feature parity backlog (P2)
-Mount OpenUltron routers (savings, agents, data-sources, logs, memory) into
+Mount WalmAI routers (savings, agents, data-sources, logs, memory) into
 WalmAI server so Ultron pages are functional, not empty. Decision recorded in
 plan.md (mount vs reimplement vs hide pages).
 

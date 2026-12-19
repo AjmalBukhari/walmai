@@ -1,7 +1,7 @@
 # WalmAI Mobile Edition (APK)
 
 Mobile app **native APK** hai — Capacitor WebView shell ke andar wahi
-`frontend/` UI chalta hai (OpenUltron-style interface: zinc/slate + cyan,
+`frontend/` UI chalta hai (WalmAI interface: zinc/slate + cyan,
 Chakra Petch, sidebar + command palette). Koi web app / PWA distribute nahi hota.
 
 ## Toolchain (ek baar setup)
@@ -81,5 +81,5 @@ same `frontend/` + `npx cap add ios` (macOS + Xcode zaroori hai).
 
 ## Licence note
 
-Interface OpenUltron (Apache-2.0) se hai — redistribution par license/NOTICE
+License/NOTICE
 retain karna zaroori hai (ATTRIBUTION.md checklist).

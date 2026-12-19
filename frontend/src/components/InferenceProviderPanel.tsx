@@ -3,7 +3,7 @@
  * Models & Keys. One dropdown for every provider WalmAI can route to:
  *
  *  - Cloud APIs: OpenAI, Anthropic, Google Gemini, OpenRouter (API key)
- *  - Local engines: every engine registered in OpenJarvis (Ollama,
+ *  - Local engines: every engine registered in WalmAI (Ollama,
  *    llama.cpp, LM Studio, vLLM, SGLang, MLX, exo, …) — URL + optional key
  *
  * Per-provider fields adapt to what the provider actually needs, and the

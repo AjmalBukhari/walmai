@@ -290,7 +290,7 @@ def finalize_update(
         try:
             # --all-extras --all-groups, deliberately: a bare `uv sync` would
             # PRUNE the optional extras (wakeword, dev, voice-cloud) and the
-            # `native` dependency group (openjarvis-rust — the native memory
+            # `native` dependency group (native memory
             # extension) that the running app needs. Sync the full project
             # surface so an update never strips a working feature.
             r = subprocess.run(

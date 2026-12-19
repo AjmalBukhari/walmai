@@ -53,72 +53,29 @@ def _log(msg: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Engine resolution (mirrors serve_cmd: the Settings provider choice wins)
+# Engine resolution (native WalmAI engine)
 # ---------------------------------------------------------------------------
 
 _ENGINE_CACHE: dict[str, Any] = {}
 
 
 def resolve_engine() -> tuple[str, Any, str]:
-    """Return ``(engine_name, engine, model)`` — cached per process."""
+    """Return ``(engine_name, engine, model)`` - cached per process."""
     if _ENGINE_CACHE:
         return _ENGINE_CACHE["name"], _ENGINE_CACHE["engine"], _ENGINE_CACHE["model"]
-    from openjarvis.core.config import load_config as oj_load_config
-    from openjarvis.engine import get_engine
-    from openjarvis.intelligence import register_builtin_models
-
-    register_builtin_models()
-    oj_config = oj_load_config()
 
     from walmai import config as wconfig
+    from walmai.engine_resolve import build_engine
 
     wcfg = wconfig.load_config()
-    preferred_provider = (wcfg.inference.provider or "").strip()
-    preferred_model = (wcfg.inference.model or "").strip()
-    if preferred_model:
-        try:
-            oj_config.intelligence.default_model = preferred_model
-        except Exception:
-            pass
-    from walmai.automation_routes import _CLOUD_ENV_KEYS
-
-    engine_key = preferred_provider
-    if engine_key in _CLOUD_ENV_KEYS:
-        engine_key = "cloud"
-    # WalmAI's custom llama.cpp host (Settings → Inference) routes discovery
-    # to the user's server — exactly like serve_cmd does, so the MCP server,
-    # bench and CLI chat all talk to the same engine the API server uses.
-    if wcfg.inference.llamacpp_host:
-        try:
-            oj_config.engine.llamacpp.host = wcfg.inference.llamacpp_host
-        except Exception:
-            pass
-    if engine_key and wcfg.inference.base_url:
-        try:
-            from openjarvis.engine._discovery import _HOST_MAP
-            from openjarvis.engine.openai_compat_engines import normalize_openai_base_url
-
-            host_attr = _HOST_MAP.get(engine_key)
-            if host_attr:
-                setattr(oj_config.engine, host_attr, normalize_openai_base_url(wcfg.inference.base_url))
-        except Exception:
-            pass
-
-    resolved = get_engine(oj_config, engine_key=engine_key or None)
+    resolved = build_engine(wcfg, None)
     if resolved is None:
+        preferred_provider = (wcfg.inference.provider or "auto").strip() or "auto"
         raise RuntimeError(
-            f"No inference engine available for '{preferred_provider or 'auto'}'. "
-            "Start llama.cpp / Ollama / vLLM, or set cloud API keys (walmai doctor)."
+            f"No inference engine available for '{preferred_provider}'. "
+            "Start a local engine (Ollama/llama.cpp/vLLM) or set a cloud API key/base URL."
         )
-    engine_name, engine = resolved
-    model = getattr(getattr(oj_config, "intelligence", None), "default_model", "") or ""
-    try:
-        available = engine.list_models() or []
-        if available and (not model or model not in available):
-            model = available[0]
-    except Exception:
-        pass
-    model = model or engine_name
+    engine_name, engine, model = resolved
     _ENGINE_CACHE.update({"name": engine_name, "engine": engine, "model": model})
     return engine_name, engine, model
 

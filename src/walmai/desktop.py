@@ -7,7 +7,7 @@ The desktop experience, in three pieces:
 * **Native window** — pywebview (Edge Chromium / WebView2 on Windows). A real
   app window, not a browser tab: titled with the user's AI name, showing the
   WalmAI app (chat / voice / settings).
-* **Overlay circle** — Ultron's orb, ported (``orb_widget.py``): the churning
+* **Overlay circle** — WalmAI orb (``orb_widget.py``): the churning
   red web with the AI's name under it. Fixed at the TOP CENTRE of the screen;
   click opens the app.
 * **Tray** — right-click menu: open the app, rename the AI, voice mode,
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> None:
     from walmai import branding
 
     if not branding.is_setup():
-        if sys.stdin.isatty():
+        if sys.stdin is not None and sys.stdin.isatty():
             from walmai import namesetup
 
             namesetup.run_setup_cli()
@@ -334,7 +334,7 @@ def main(argv: list[str] | None = None) -> None:
         except Exception:
             return False
 
-    # ---- 3. Overlay circle: Ultron's orb ---------------------------------
+    # ---- 3. Overlay circle: WalmAI orb ----------------------------------
     from walmai.orb_widget import OrbWidget
 
     orb = OrbWidget(name, on_open=lambda: _show_window(win_ref[0]), on_hide=None)

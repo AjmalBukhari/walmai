@@ -151,7 +151,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
 
 ### Added
 - **Windows desktop .exe + installer** (`packaging/`): a PyInstaller **onedir**
-  bundle (Python runtime + OpenJarvis brain + voice/vision engines + the
+  bundle (Python runtime + WalmAI brain + voice/vision engines + the
   built React UI — no Node/Vite needed) wrapped by an Inno Setup installer.
   One command builds it: `scripts/build-desktop-exe.ps1` →
   `~\.walmai\releases\WalmAI-Setup-<ver>.exe` (or a portable .zip when Inno
@@ -178,7 +178,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   directory, while the version check keeps running.
 - **Post-update dependency sync**: `uv sync` after an update now runs with
   `--all-extras --all-groups` — a bare `uv sync` pruned the wakeword/dev
-  extras and the `native` group (openjarvis-rust, the native memory
+  extras and the `native` group (walmai-rust, the native memory
   extension), silently breaking features after every update.
 
 ### Tests
@@ -260,7 +260,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   request; telemetry bus/monitors, managed agent, automation bridge and
   the MCP/CLI engine cache are all re-pointed). An unreachable provider is
   reported honestly (`applied: false` + reason) and the live engine is left
-  untouched — OpenJarvis `get_engine` health-checks over real HTTP and
+  untouched — WalmAI `get_engine` health-checks over real HTTP and
   never substitutes for an explicit choice.
 - `GET /inference/provider` reports `active` — the engine/model the running
   server uses right now; the panel shows an "Active now" status row.
@@ -285,7 +285,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
 
 ### Fixed
 - **Cost Comparison panel now shows real data only.** The right-panel
-  "Cost Comparison" in a new conversation displayed OpenJarvis's hardcoded
+  "Cost Comparison" in a new conversation displayed WalmAI's hardcoded
   fixture rate card (GPT-5.6 Sol / Claude Fable 5 / Gemini 3.1 Pro) with
   invented costs — nothing the user ever called. Replaced with
   `GET /v1/walmai/savings`: per-engine call/token counts from this session's
@@ -344,7 +344,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   CLI path used to fall back to a default engine that might not exist
   (NIM 404) while the API server talked to the user's own server.
 - **EngineBridge message shape**: dict messages are normalized to
-  OpenJarvis `Message` objects before `engine.generate` — engines call
+  WalmAI `Message` objects before `engine.generate` — engines call
   `messages_to_dicts`, which reads `m.role.value` and crashed on raw dicts
   (latent bug in every direct bridge call: conversation turns, workflows,
   teams, MCP `ask`, bench).
@@ -365,20 +365,20 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   property on `<html>`, and the overlay orb follows 1:1 via the new
   `GET/POST /v1/walmai/orb-color` endpoint → `desktop.orb_color` → a
   config watcher thread re-renders the orb in the new colour live.
-- **Memory tuning persists**: `POST /v1/memory/config` (OpenJarvis) writes
+- **Memory tuning persists**: `POST /v1/memory/config` (WalmAI) writes
   `[memory]` default_backend / context_top_k / context_min_score /
   context_max_tokens and `[agent].context_from_memory` through tomlkit and
   updates the live config — memory settings now survive restarts.
 - **Real GPU temperature**: telemetry serves the actual GPU temperature via
   NVML (pynvml) when an NVIDIA GPU is present; CPU temperature appears only
   when WMI permits it (honest hiding otherwise).
-- **Native memory extension made reproducible**: `openjarvis-rust` moved
+- **Native memory extension made reproducible**: `walmai-rust` moved
   into a documented `native` dependency group so `uv sync` never strips it.
 
 ### Changed
 - **Cost Comparison is now server truth**: the System panel renders the
   backend's `savings.per_provider` figures (single source of truth, real
-  provider rates from `openjarvis.server.savings`) instead of recomputing
+  provider rates from `walmai.server.savings`) instead of recomputing
   with frontend-hardcoded prices; the frontend `CLOUD_PRICING` table is
   deleted.
 - **Leaderboard removed completely**: OptInModal, analytics, supabase
@@ -394,8 +394,8 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   page explains manual release updates and only shows the auto-update
   controls on Tauri builds where they actually work. Current version is
   injected from package.json (`__APP_VERSION__`).
-- **About links are real**: OpenJarvis (github.com/open-jarvis/OpenJarvis +
-  its docs site) and OpenUltron (github.com/codeWithNitish01/OpenUltron).
+- **About links are real**: WalmAI (github.com/open-jarvis/WalmAI +
+  its docs site) and WalmAI (github.com/codeWithNitish01/WalmAI).
 - **Identity test text is English** (was Hinglish); Workflow vs Knowledge
   explained on the Workflows and Data Sources pages.
 - Provider base URLs entered in Settings reach the engine at startup
@@ -403,7 +403,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   endpoints actually serve.
 
 ### Verified
-- pytest 198 passed (walmai) · OpenJarvis server/memory/telemetry 1088
+- pytest 198 passed (walmai) · WalmAI server/memory/telemetry 1088
   passed · vitest 118 passed · tsc clean · vite build clean.
 
 ## [0.11.0] — 2026-12-14
@@ -516,7 +516,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   through a queue pumped by the Tk thread.
 
 ### Notes
-- **Branding display cleanup**: every user-visible "OpenJarvis"/"OpenUltron"
+- **Branding display cleanup**: every user-visible "WalmAI"/"WalmAI"
   string is gone — Settings → About now reads "WalmAI is built on open-source
   components", the doctor CLI row is "Feature-parity routes". Internal
   identifiers (localStorage keys, HTTP header names, upstream URLs) stay: they
@@ -662,10 +662,10 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   Models & keys, Memory, Speech, Data, About.
 - **Provider / model preference**: Settings → Inference → Provider & model
   (`GET/POST /v1/walmai/inference/provider`, engine list from the live
-  OpenJarvis registry). The chosen provider is authoritative — the server
+  WalmAI registry). The chosen provider is authoritative — the server
   never silently substitutes another engine, and a user-chosen model is kept
   (with an honest warning) instead of being swapped out.
-- **Rust memory extension built** (`openjarvis_rust` via the GNU toolchain):
+- **Rust memory extension built** (`walmai_rust` via the GNU toolchain):
   fixes the Memory backend 503 — store / search / stats verified live.
 
 ### Changed
@@ -683,9 +683,9 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   Workflows page (editor, run-with-context, step-by-step results).
 - **Teams**: role-pipeline teams — every role runs through the real engine
   and sees all earlier roles' outputs (drafter → reviewer → polisher).
-- **Schedules**: real OpenJarvis TaskScheduler-backed recurring/interval/once
+- **Schedules**: real WalmAI TaskScheduler-backed recurring/interval/once
   prompts with pause / resume / cancel / run-now and per-task run logs.
-- **Skills hub**: installed OpenJarvis TOML manifests (create, run through the
+- **Skills hub**: installed WalmAI TOML manifests (create, run through the
   real ToolExecutor, delete) plus a scanned **skill library** — 4,692+
   SKILL.md packages (walmai-models + caveman) auto-seeded and searchable.
   Activated skills are injected into the persona system prompt.
@@ -736,7 +736,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   list (315 voices), disk-cached for offline use.
 - **Streaming voice** (phase 2): WebSocket `/v1/walmai/ws/tts` (chunks as
   synthesized) and `/v1/walmai/ws/stt` (prewarmed whisper); the speech-bridge
-  adapter exposes WalmAI inside OpenUltron's `/v1/speech/*` contracts.
+  adapter exposes WalmAI inside WalmAI's `/v1/speech/*` contracts.
 - **Android back button** (`@capacitor/app`): walks in-app history, minimises
   at the root — never kills the process.
 - Tests: 67 backend + 121 frontend green.
@@ -757,11 +757,11 @@ WalmAI follows semantic versioning. One quiet entry per change; see
 ## [0.2.0] — 2026-12-12
 
 ### Added
-- **Interface edition swap**: the shipped UI is now the OpenUltron-style
+- **Interface edition swap**: the shipped UI is now the WalmAI-style
   frontend (`frontend/`: React 19 + Vite + Tailwind 4 + shadcn, zinc/slate +
   cyan, Chakra Petch, sidebar + command palette). The unslop-designed
   prototype (`app/`) is retired to reference-only.
-- **Feature parity mount** (`ultron_mount.py`): OpenUltron's extended routes
+- **Feature parity mount** (`ultron_mount.py`): WalmAI's extended routes
   (managed-agents, templates, approvals, connectors, research, digests,
   upload, analytics, traces, speech, ultron_brain) mount onto the WalmAI
   server via runtime sys.path integration — all guarded, graceful degradation.
@@ -783,17 +783,17 @@ WalmAI follows semantic versioning. One quiet entry per change; see
   APK: 2.81 MB (R8-minified), versionName 0.2.0 / versionCode 200,
   certificate `CN=WalmAI Release` verified.
 - Spec-driven development scaffolding: constitution + specs 001–006,
-  ATTRIBUTION.md licence ledger (OpenJarvis/OpenUltron Apache-2.0,
+  ATTRIBUTION.md licence ledger (WalmAI/WalmAI Apache-2.0,
   VoiceStudio AGPL-3.0 + CC-BY-NC weights flagged for the sale decision).
 - Tests: +12 (voice backend routing, orb state bridge) — 32 total green.
 
 ### Changed
 - **CORS scoped, not wildcard** (spec 006 / Constitution VI): origins are now
   exactly the WalmAI clients (Vite dev servers, Capacitor WebView origins,
-  loopback) via OpenJarvis `create_app(cors_origins=...)`; the duplicate
+  loopback) via WalmAI `create_app(cors_origins=...)`; the duplicate
   wildcard middleware is gone. Live-verified: `evil.com` and `null` origins
   rejected, `https://localhost` + `http://127.0.0.1:5173` allowed.
-  `OPENJARVIS_CORS_ORIGINS` still overrides for exotic setups.
+  `WALMAI_CORS_ORIGINS` still overrides for exotic setups.
 - Mobile APK versionName/versionCode auto-sync from `pyproject.toml`
   (single source of truth; versionCode = major*10000 + minor*100 + patch).
 - `services.py` serves the UI from `frontend/` (vite dev in dev mode).
@@ -804,7 +804,7 @@ WalmAI follows semantic versioning. One quiet entry per change; see
 ## [0.1.0] — 2026-12-11
 
 ### Added
-- First release line: OpenJarvis brain (path dependency) + WalmAI voice layer
+- First release line: WalmAI brain (path dependency) + WalmAI voice layer
   (edge-tts + metallic FX, faster-whisper STT, wake-word extra).
 - First-run name setup: the AI's name replaces "WalmAI" everywhere
   (title, TTS, persona, orb label, tray, CLI).

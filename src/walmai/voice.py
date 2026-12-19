@@ -1,4 +1,4 @@
-"""WalmAI voice pipeline — the OpenUltron layer.
+"""WalmAI voice pipeline.
 
 * **TTS out**: Edge neural voice (deep, metallic FX via numpy/scipy filters —
   comb resonance + layered late voice + low-pass + ring mod). Fully offline

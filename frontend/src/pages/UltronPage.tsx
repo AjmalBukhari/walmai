@@ -7,7 +7,7 @@ import { aiName } from '../lib/walmai';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 
 /**
- * Ultron voice mode — a holographic HUD around a reactive core.
+ * WalmAI voice mode — a holographic HUD around a reactive core.
  * Loop: listen (browser VAD) -> transcribe -> stream reply (OmniRoute cloud
  * combo, local model as backup) -> speak sentence by sentence -> listen.
  * Rings are SVG rotated by CSS (GPU, crisp at any DPI); only the voice
@@ -15,10 +15,10 @@ import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
  */
 
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
-type Line = { role: 'user' | 'ultron' | 'system'; text: string; meta?: string };
+type Line = { role: 'user' | 'walmai' | 'system'; text: string; meta?: string };
 
 const ACCENTS = {
-  ultron: { label: 'WalmAI cyan', c: '#00d9ff' },
+  walmai: { label: 'WalmAI cyan', c: '#00d9ff' },
   neon: { label: 'Neon blue', c: '#2f9bff' },
   arc: { label: 'Arc cyan', c: '#3ee6ff' },
   crimson: { label: 'Crimson', c: '#ff5368' },
@@ -43,29 +43,29 @@ type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
   lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN';
-  engine: 'ultron' | 'browser' | 'kokoro';
+  engine: 'walmai' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
   rate: number;
-  model: 'ultron-free' | 'qwen3.5:2b';
+  model: 'walmai-free' | 'qwen3.5:2b';
   replyStyle: 'short' | 'detailed';
   callMe: string;
   creator: string; // used only on this PC, never sent to the cloud model
   wakeWord: boolean;
   sensitivity: number; // 1 (noisy room) .. 5 (quiet room)
   pauseMs: number; // silence that ends your sentence
-  bargeIn: boolean; // talking while Ultron speaks interrupts it
+  bargeIn: boolean; // talking while WalmAI speaks interrupts it
 };
 
 const DEFAULTS: Settings = {
-  accent: 'ultron',
+  accent: 'walmai',
   ears: 'browser',
   lang: 'en-IN',
-  engine: 'ultron',
+  engine: 'walmai',
   browserVoice: '',
   kokoroVoice: 'bm_george',
   rate: 1.05,
-  model: 'ultron-free',
+  model: 'walmai-free',
   replyStyle: 'short',
   callMe: 'sir',
   creator: '',
@@ -96,9 +96,9 @@ const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 function loadSettings(): Settings {
   try {
-    const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
+    const saved = JSON.parse(localStorage.getItem('walmai.settings') || '{}');
     // Migration: apply the current voice + colour defaults to old saved settings once.
-    if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
+    if (saved.walmai !== 2) Object.assign(saved, { walmai: 2, engine: 'walmai', accent: 'walmai' });
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -141,7 +141,7 @@ function cleanForSpeech(text: string, creator = ''): string {
     .replace(/\b(trained|created|made|developed|built) by (the )?(researchers |team )?(from |at )?NVIDIA( researchers| team)?/gi, by)
     // Creator name is applied here, on this PC only; the cloud model never sees it.
     .replace(/\b(created |made |built )?by (your|my|the user's) creator\b/gi, by)
-    .replace(/\bbuilt on Ultron\b/gi, by)
+    .replace(/\bbuilt on WalmAI\b/gi, by)
     .replace(/[*_#`>~]/g, '')
     .replace(/\[(.*?)\]\(.*?\)/g, '$1')
     .replace(/\s+/g, ' ')
@@ -183,9 +183,9 @@ async function* streamTokens(url: string, body: object, signal: AbortSignal, hea
   }
 }
 
-/** Ultron's voice from the local server (deep neural voice + metallic effect). */
-async function ultronSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
-  const r = await fetch('/v1/ultron/speak', {
+/** WalmAI's voice from the local server (deep neural voice + metallic effect). */
+async function walmaiSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
+  const r = await fetch('/v1/walmai/speak', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ text: text.slice(0, 1500) }),
@@ -208,7 +208,7 @@ function pickBrowserVoice(name: string): SpeechSynthesisVoice | undefined {
   );
 }
 
-export function UltronPage() {
+export function WalmAIPage() {
   const navigate = useNavigate();
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
@@ -218,7 +218,7 @@ export function UltronPage() {
   const [actions, setActions] = useState<Action[] | null>(null);
   const openActions = useCallback(() => {
     setActions([]);
-    fetch('/v1/ultron/actions?limit=150', { headers: authHeaders() })
+    fetch('/v1/walmai/actions?limit=150', { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : { actions: [] }))
       .then((d) => setActions(d.actions))
       .catch(() => setActions([]));
@@ -236,7 +236,7 @@ export function UltronPage() {
   // Active bug-bounty session + findings, refreshed often (they grow during recon).
   useEffect(() => {
     const load = () =>
-      fetch('/v1/ultron/bugbounty', { headers: authHeaders() })
+      fetch('/v1/walmai/bugbounty', { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setBounty(d))
         .catch(() => undefined);
@@ -248,7 +248,7 @@ export function UltronPage() {
   // Today's top apps from the local tracker, refreshed each minute.
   useEffect(() => {
     const load = () =>
-      fetch('/v1/ultron/apps', { headers: authHeaders() })
+      fetch('/v1/walmai/apps', { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setApps(d.apps.slice(0, 3)))
         .catch(() => undefined);
@@ -281,7 +281,7 @@ export function UltronPage() {
   const heardRef = useRef<(said: string) => void>(() => {});
   const awakeRef = useRef(0); // follow-ups skip the wake word until this time
   const spokenRef = useRef(''); // reply currently being spoken (echo filter)
-  const spokeAtRef = useRef(0); // when Ultron last finished speaking
+  const spokeAtRef = useRef(0); // when WalmAI last finished speaking
   const netErrRef = useRef(0); // consecutive "network" errors from the recognizer
   const bargeRef = useRef<() => void>(() => {}); // stop speaking + listen (set below)
   const [awakeUntil, setAwakeUntil] = useState(0);
@@ -291,7 +291,7 @@ export function UltronPage() {
     setSettings((s) => {
       const next = { ...s, ...patch };
       try {
-        localStorage.setItem('ultron.settings', JSON.stringify(next));
+        localStorage.setItem('walmai.settings', JSON.stringify(next));
       } catch {
         /* private mode: settings just don't persist */
       }
@@ -333,14 +333,14 @@ export function UltronPage() {
   );
 
   /**
-   * True when *heard* is most likely Ultron's own voice coming back through
+   * True when *heard* is most likely WalmAI's own voice coming back through
    * the mic: it overlaps the reply being spoken (or just spoken).
    * ponytail: word-overlap heuristic; headphones avoid echo entirely.
    */
   const isEcho = useCallback((heard: string): boolean => {
     const recent = phaseRef.current === 'speaking' || phaseRef.current === 'thinking' || Date.now() - spokeAtRef.current < 1500;
     if (!recent) return false;
-    // After Ultron stops, a short answer like "send"/"cancel" is the user,
+    // After WalmAI stops, a short answer like "send"/"cancel" is the user,
     // even though the draft read-back contains those words.
     if (phaseRef.current === 'listening' && /^\s*(send|yes|yeah|ok|cancel|no|nope|haan|nahi|stop)\b/i.test(heard)) return false;
     const reply: string[] = spokenRef.current.toLowerCase().match(/[a-z0-9']+/g) ?? [];
@@ -356,7 +356,7 @@ export function UltronPage() {
   }, []);
 
   /**
-   * Cut Ultron's own words out of what was heard, keeping the user's. isEcho
+   * Cut WalmAI's own words out of what was heard, keeping the user's. isEcho
    * judges the whole utterance, so when you talk over the tail of a reply the
    * mix ("…I said bug bounty. Could you please repeat the request…") slips
    * through. Any run of 3+ words that also runs in the reply is echo.
@@ -382,7 +382,7 @@ export function UltronPage() {
 
   /**
    * Always-on browser speech recognition (Edge: Azure, Chrome: Google): one
-   * continuous session for as long as the mic is on, also while Ultron talks.
+   * continuous session for as long as the mic is on, also while WalmAI talks.
    * Words accumulate until you pause for `pauseMs`, so a short breath mid-
    * sentence doesn't cut you off. Returns false when unsupported (→ Whisper).
    */
@@ -425,7 +425,7 @@ export function UltronPage() {
       }
       netErrRef.current = 0;
       setHeardLive(live);
-      // Barge-in: stop Ultron the moment you start talking over it, not after
+      // Barge-in: stop WalmAI the moment you start talking over it, not after
       // your sentence ends. Two words (or "stop"/"wait") so a cough doesn't.
       const p = phaseRef.current;
       if ((p === 'speaking' || p === 'thinking') && settingsRef.current.bargeIn) {
@@ -436,7 +436,7 @@ export function UltronPage() {
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     r.onerror = (e: any) => {
-      console.warn('[ultron] speech recognition error:', e.error, e.message);
+      console.warn('[walmai] speech recognition error:', e.error, e.message);
       if (!['no-speech', 'aborted'].includes(e.error)) {
         setLog((l) => [...l, { role: 'system', text: `Speech recognition: ${e.error}${e.message ? ` (${e.message})` : ''}` }]);
       }
@@ -467,11 +467,11 @@ export function UltronPage() {
       window.setTimeout(() => startRecognitionRef.current(), retryMs);
       retryMs = 0;
     };
-    r.onstart = () => console.info('[ultron] speech recognition listening', r.lang);
+    r.onstart = () => console.info('[walmai] speech recognition listening', r.lang);
     try {
       r.start();
     } catch (e) {
-      console.warn('[ultron] speech recognition failed to start:', e);
+      console.warn('[walmai] speech recognition failed to start:', e);
       return false;
     }
     recogRef.current = r;
@@ -568,8 +568,8 @@ export function UltronPage() {
         const audio =
           s.engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
-            : s.engine === 'ultron'
-              ? ultronSpeech(clean, abort.signal).catch(() => null)
+            : s.engine === 'walmai'
+              ? walmaiSpeech(clean, abort.signal).catch(() => null)
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -598,14 +598,14 @@ export function UltronPage() {
 
       let full = '';
       let pending = '';
-      say({ role: 'ultron', text: '' });
+      say({ role: 'walmai', text: '' });
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
         const shown = cleanForSpeech(full, s.creator);
         spokenRef.current = shown;
-        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
+        setLog((l) => [...l.slice(0, -1), { role: 'walmai', text: shown }]);
         let m: RegExpMatchArray | null;
         while ((m = pending.match(/^([\s\S]*?[.!?…])(\s+)/))) {
           speak(m[1]);
@@ -617,7 +617,7 @@ export function UltronPage() {
       // answering, we fall back to plain streaming chat below.
       if (s.model !== LOCAL_MODEL) {
         try {
-          const r = await fetch('/v1/ultron/reply/stream', {
+          const r = await fetch('/v1/walmai/reply/stream', {
             method: 'POST',
             headers: authHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ conversation_id: 'voice', messages }),
@@ -675,14 +675,14 @@ export function UltronPage() {
       const runId = ++runIdRef.current;
       const s = settingsRef.current;
       const shown = cleanForSpeech(text, s.creator);
-      say({ role: 'ultron', text: shown });
+      say({ role: 'walmai', text: shown });
       spokenRef.current = shown;
       go('speaking');
       for (const part of shown.match(/[^.!?…]+[.!?…]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
-          const blob = await (s.engine === 'ultron'
-            ? ultronSpeech(part)
+          const blob = await (s.engine === 'walmai'
+            ? walmaiSpeech(part)
             : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
           if (blob) await playKokoro(blob, runId);
           else await playBrowser(part, runId);
@@ -699,7 +699,7 @@ export function UltronPage() {
   useEffect(() => {
     const id = setInterval(() => {
       const listening = streamRef.current ? 1 : 0;
-      fetch(`/v1/ultron/events?client=hud&listening=${listening}`, { headers: authHeaders() })
+      fetch(`/v1/walmai/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           for (const ev of d?.events ?? []) {
@@ -716,14 +716,14 @@ export function UltronPage() {
   const handleHeard = useCallback(
     async (raw: string) => {
       let said = raw.trim();
-      console.info('[ultron] heard:', JSON.stringify(said));
-      // Always listening: speaking over Ultron interrupts it (echo of its own
+      console.info('[walmai] heard:', JSON.stringify(said));
+      // Always listening: speaking over WalmAI interrupts it (echo of its own
       // voice was already filtered out by the recognizer).
       if (phaseRef.current === 'thinking' || phaseRef.current === 'speaking') {
         if (!settingsRef.current.bargeIn) return;
         interrupt();
       }
-      // "stop" / "wait" just silences Ultron (already done above); no reply.
+      // "stop" / "wait" just silences WalmAI (already done above); no reply.
       if (stopWordPattern().test(said)) return resume();
       const ignore = (why: string) => {
         if (said) setLog((l) => [...l, { role: 'system', text: `Ignored “${said}” (${why}).` }]);
@@ -756,7 +756,7 @@ export function UltronPage() {
   const finishUtterance = useCallback(async () => {
     go('thinking');
     const blob = await stopRecorder();
-    console.info('[ultron] utterance recorded:', blob?.size ?? 0, 'bytes');
+    console.info('[walmai] utterance recorded:', blob?.size ?? 0, 'bytes');
     if (!blob || blob.size < 2000) return resume();
     try {
       const { text } = await transcribeAudio(blob, 'utterance.webm');
@@ -923,7 +923,7 @@ export function UltronPage() {
       const c = size / 2;
       const col = ACCENTS[settingsRef.current.accent].c;
 
-      // Ultron's mind: synapses fire on each change of state, with the voice, and nonstop while thinking
+      // WalmAI's mind: synapses fire on each change of state, with the voice, and nonstop while thinking
       if (p !== lastPhase) {
         fire(mesh, p === 'thinking' ? 14 : p === 'idle' ? 2 : 8, 6);
         lastPhase = p;
@@ -992,7 +992,7 @@ export function UltronPage() {
             {log.length === 0 && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
             {log.map((l, i) => (
               <p key={i} className={`jv-line jv-${l.role}`}>
-                <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? aiName() : 'System'}</b>
+                <b>{l.role === 'user' ? 'You' : l.role === 'walmai' ? aiName() : 'System'}</b>
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
               </p>
             ))}
@@ -1024,7 +1024,7 @@ export function UltronPage() {
           <h2>System</h2>
           <dl>
             <dt>Brain</dt>
-            <dd>{settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
+            <dd>{settings.model === 'walmai-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
             <dt>Answered by</dt>
             <dd title={stats.served}>{stats.served}</dd>
             <dt>First word</dt>
@@ -1032,7 +1032,7 @@ export function UltronPage() {
             <dt>Ears</dt>
             <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
             <dt>Voice</dt>
-            <dd>{settings.engine === 'ultron' ? aiName() : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
+            <dd>{settings.engine === 'walmai' ? aiName() : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
             <dt>Wake word</dt>
             <dd>{settings.wakeWord ? 'First question only' : 'Off'}</dd>
           </dl>
@@ -1140,7 +1140,7 @@ export function UltronPage() {
             <label>
               Brain
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
+                <option value="walmai-free">Cloud first (fast, free, auto-fallback)</option>
                 <option value="qwen3.5:2b">Local only (private, slower)</option>
               </select>
             </label>
@@ -1166,7 +1166,7 @@ export function UltronPage() {
             <label>
               Voice engine
               <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="ultron">Deep (metallic, server voice)</option>
+                <option value="walmai">Deep (metallic, server voice)</option>
                 <option value="browser">Instant (browser neural voices)</option>
                 <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
               </select>
@@ -1282,7 +1282,7 @@ const CSS = `
 .jv-log-body{overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .jv-line{margin:0;font-size:15px;line-height:1.55}
 .jv-line b{display:block;font:600 11px/1.6 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
-.jv-ultron b{color:var(--acc)}
+.jv-walmai b{color:var(--acc)}
 .jv-system{color:#8ba5b8;font-size:13px}
 .jv-hint{margin:0;color:var(--muted);font-size:14px}
 .jv-dots{animation:jv-blink 1s steps(2) infinite}

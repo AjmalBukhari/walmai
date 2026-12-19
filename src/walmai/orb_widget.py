@@ -34,7 +34,7 @@ import time
 
 import numpy as np
 
-# Ultron's state colours, verbatim — the orb *is* Ultron's circle. These are
+# Orb state colours. These are
 # the DEFAULTS; the live orb derives its state colours from the configured
 # theme colour (``desktop.orb_color``) via ``theme_colors`` below.
 COLORS: dict[str, tuple[int, int, int]] = {
@@ -163,7 +163,7 @@ def delete_orb_pos() -> None:
 def theme_colors(base: tuple[int, int, int]) -> dict[str, tuple[int, int, int]]:
     """Derive the seven orb state colours from one theme colour.
 
-    Same shape as the classic Ultron palette: dim idle, brighter hearing,
+    Palette: dim idle, brighter hearing,
     amber-blended thinking, brightest speaking, muted paused/starting,
     purple error — but every warm state follows the user's theme colour.
     """
@@ -335,7 +335,7 @@ def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
     return frames
 
 
-# State -> window opacity (Ultron's widget dims while idle).
+# State -> window opacity (dims while idle).
 ALPHA = {
     "idle": 0.9,
     "hearing": 1.0,

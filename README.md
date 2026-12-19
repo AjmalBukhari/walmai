@@ -1,63 +1,31 @@
 # WalmAI
 
-**Aapka personal AI — aapke device par, aapke naam se.**
+**Aapka personal AI - aapke device par, aapke naam se.**
 
-WalmAI do amazing projects ka combination hai:
+WalmAI ek local-first personal AI assistant hai jo aapke apne device par chalta hai.
+Iska sabse khas feature **name-first setup** hai: pehli baar app start hoti hai to
+WalmAI aapse AI ka naam poochta hai, aur phir wahi naam poori app mein use hota hai.
 
-- **[OpenJarvis](https://github.com/open-jarvis/OpenJarvis)** (Stanford) — local-first AI framework: inference engines, agents, memory, tools, skills, telemetry, evals. WalmAI isay **brain** ke tor par use karta hai (path dependency, code duplicate nahi hota).
-- **[OpenUltron](https://github.com/codeWithNitish01/OpenUltron)** — voice assistant pattern: wake word, speech-to-text, deep metallic TTS, floating orb + tray desktop shell.
-- **WalmAI khud** — dono ko joorning layer: **first-run naam setup flow**, branding engine (naam har jagah replace hota hai), **do editions — Desktop app (native window + tray + orb) aur Mobile APK (Capacitor)** — aur ek single CLI. Interface jaan-boojh kar **OpenUltron-style** hai (zinc/slate + cyan, Chakra Petch, sidebar layout, command palette).
+## Key Features
 
----
+- **Personal AI name**: first-run setup ke baad UI, voice, chat persona, tray/orb, aur CLI sab jagah aapka chosen name.
+- **Local-first**: default server `127.0.0.1` par bind hota hai.
+- **Chat + Voice**: text chat, speech-to-text (faster-whisper), text-to-speech (Edge TTS + local FX), wake/conversation flow.
+- **Desktop app**: native window + tray + overlay orb.
+- **Mobile app**: same frontend se Capacitor Android build.
+- **OpenAI-compatible inference config**: local/cloud OpenAI-compatible endpoints ko base URL + API key + model se connect karein.
 
-## ✨ WalmAI Flow (sabse khaas feature)
-
-Jesy hi WalmAI pehli baar start hoga, woh aapse poochega:
-
-> **"Apne AI ka naam kya rakhein?"**
-
-Aapne jawab diya (jaise **"Jarivs"**) — bas, ab **har jagah sirf wahi naam chalega**:
-
-| Jagah | Naam kaise pohanchta hai |
-|---|---|
-| App title + wordmark | `/v1/walmai/name` → `document.title`, UI headers |
-| Setup screen | NameSetupGate (first-run, Ultron-style) |
-| Voice/TTS greetings | `voice.synth()` + `branding.tts_line()` |
-| Chat persona (system prompt) | `branding.persona_system_prompt()` → `agent.default_system_prompt` |
-| Overlay circle label | `orb_widget.py` (Ultron wala churning-web orb) |
-| CLI greetings/prompts | `branding.ui_strings()` |
-
-Naam kabhi bhi badla ja sakta hai: `walmai name "Friday"` (ya Settings screen se)
-
-## 🎨 UI/UX — interface sirf OpenUltron jaisa
-
-Decision (v0.2): WalmAI ka interface **OpenUltron frontend hi hai** — `frontend/`
-(React 19 + Vite + Tailwind 4 + shadcn):
-
-- Zinc/slate neutrals + cyan accent; light/dark dono (system pref follow)
-- Chakra Petch display font, sidebar layout, command palette (Ctrl+K)
-- Pages: Chat, Dashboard, Settings, GetStarted, Agents, DataSources, Logs, UltronPage (orb)
-- WalmAI layer sirf seam par: `NameSetupGate` (first-run naam), `lib/walmai.ts`
-  (branding → title/wordmark), analytics neutralized (local-first)
-- Desktop overlay orb = OpenUltron ka churning-web mesh (`src/walmai/orb_widget.py`)
-
-Purana unslop-designed prototype `app/` mein hai — retired reference ke tor
-par, ship nahi hota. Methodology notes: `specs/002-ui-ultron-interface/spec.md`.
-
----
-
-## 🚀 Install & Run
+## Quick Start
 
 ### Requirements
 
 | | |
 |---|---|
-| OS | Windows 10/11 (desktop orb/tray), macOS/Linux (server+CLI+HUD) |
-| Python | 3.11 – 3.13 |
-| [uv](https://docs.astral.sh/uv/) | Python package manager |
-| Node.js | 22+ (HUD frontend) |
-| Inference engine | llama.cpp / Ollama / vLLM (ya cloud keys) — OpenJarvis auto-detect karta hai |
-| Microphone | voice mode ke liye |
+| OS | Windows 10/11 (full desktop shell), macOS/Linux (server + CLI) |
+| Python | 3.11 - 3.13 |
+| uv | Python package manager |
+| Node.js | 22+ (frontend build/dev) |
+| Inference | Ollama / llama.cpp / vLLM / LM Studio / OpenAI-compatible endpoint |
 
 ### Setup
 
@@ -70,32 +38,17 @@ cd frontend; npm install --engine-strict=false; cd ..
 ### Run
 
 ```powershell
-# Desktop shell (tray + floating orb + server + HUD browser)
+# Desktop shell
 .\Start WalmAI.cmd
 
-# Ya CLI se:
-.venv\Scripts\walmai.exe            # bare command = first-run naam setup + chat
-.venv\Scripts\walmai.exe doctor     # health checks
-.venv\Scripts\walmai.exe voice      # voice mode (bolein, sunen)
-.venv\Scripts\walmai.exe start      # server daemon
-.venv\Scripts\walmai.exe stop
-.venv\Scripts\walmai.exe status
+# Or CLI
+.\.venv\Scripts\walmai.exe            # first run = name setup + chat
+.\.venv\Scripts\walmai.exe serve      # API server
+.\.venv\Scripts\walmai.exe doctor     # health checks
+.\.venv\Scripts\walmai.exe name "Nova"
 ```
 
-> **Note (Windows):** `frontend/.npmrc` mein `engine-strict=true` hai aur package
-> `npm >= 11.19` maangta hai. Agar aapka npm purana hai to install command mein
-> `--engine-strict=false` lagayein (ya `npm install -g npm@latest` karein).
-
----
-
-## 📱 Mobile App (APK — web app nahi)
-
-Mobile edition **Capacitor** se native APK banata hai — same `frontend/` UI
-(Ultron-style interface), WebView shell ke andar. Toolchain (ek baar, ~1.5GB):
-JDK 21 + Android SDK `scripts/toolchain.ps1` install karta hai
-(`%LOCALAPPDATA%\walmai-toolchain`).
-
-### APK build
+## Mobile (Android)
 
 ```powershell
 cd frontend
@@ -103,85 +56,45 @@ npm install --engine-strict=false
 npx vite build
 npx cap sync android
 cd android; .\gradlew.bat assembleDebug
-# APK: frontend\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Phone par install karein (sideload), phir:
+APK output: `frontend\android\app\build\outputs\apk\debug\app-debug.apk`
 
-1. PC par server LAN expose karein: `walmai lan on` (firewall prompt allow karein)
-2. App kholein → **Connect screen** → PC ka address daalein (jaise
-   `192.168.1.10:8002`) → Connect
-3. Naam setup → chat/voice — sab kuch phone se, AI PC par (local-first).
+Phone par app open karein, PC server ka address set karein (jaise `192.168.1.10:8000`), phir connect karein.
 
-Voice mode ke liye mic permission app mangta hai (manifest mein
-`RECORD_AUDIO` declared hai). Release APK (signed) ke liye:
-`gradlew assembleRelease` + apna signing key.
+## Architecture
 
-**Desktop app** = native window (pywebview/WebView2), tray icon, aur Ultron wala
-overlay circle — koi browser tab nahi.
-
----
-
-## 🏗️ Architecture
-
-```
- aap (voice/text) ──▶ Orb/HUD/CLI
-                         │
-                         ▼
-              WalmAI API server (FastAPI, 127.0.0.1:8000)
-              ├── OpenJarvis create_app()  ← brain: /v1/chat/completions,
-              │     engine discovery (llama.cpp/Ollama/vLLM/cloud),
-              │     memory, agents, telemetry, skills
-              └── walmai router            ← /v1/walmai/name, /branding,
-                    /speak, /info, /wake/status
-                         │
-        ┌────────────────┼─────────────────┐
-        ▼                ▼                 ▼
-   voice.py          branding.py         config.py
-   edge-tts + FX     naam har jagah      ~/.walmai/config.toml
-   faster-whisper    replace               (ai_name, voice, ports)
-   (STT local)
+```text
+User (text/voice)
+   -> Desktop/Mobile/Web UI
+   -> WalmAI FastAPI server (/v1/chat/completions + /v1/walmai/*)
+   -> WalmAI engine resolver (OpenAI-compatible provider)
+   -> WalmAI voice/branding/config/services
 ```
 
-**Design principle:** WalmAI brain ka code duplicate nahi karta — OpenJarvis ko
-`pyproject.toml` ke `[tool.uv.sources]` se path dependency ke tor par install
-karta hai. Voice layer OpenUltron ke pattern par bana hai. Naam ka control ek
-single jagah hai: `branding.py`.
+Main modules:
+- `src/walmai/branding.py` - name/identity strings
+- `src/walmai/config.py` - local config (`~/.walmai/config.toml`)
+- `src/walmai/engine.py` / `engine_resolve.py` - inference connection
+- `src/walmai/serve_cmd.py` - API server
+- `src/walmai/server_routes.py` - WalmAI API routes
+- `src/walmai/voice.py` - STT/TTS
+- `src/walmai/desktop.py` - desktop shell
+- `frontend/` - UI
 
-### Key modules
-
-| Module | Kaam |
-|---|---|
-| `config.py` | `~/.walmai/config.toml` (ya `WALMAI_HOME` override) — naam, voice, ports; atomic save |
-| `branding.py` | Naam replacement engine: `{name}/{Name}/{NAME}` templates, persona prompt, UI strings |
-| `namesetup.py` | First-run flow (CLI prompt, env override `WALMAI_AI_NAME`) |
-| `voice.py` | TTS (Edge neural + metallic FX + SAPI offline fallback), STT (faster-whisper), wake-word (optional extra) |
-| `server_routes.py` | `/v1/walmai/*` API routes |
-| `serve_cmd.py` | Server: OpenJarvis engine resolve → create_app → WalmAI router → uvicorn |
-| `desktop.py` | Tray icon + floating orb + autostart + service supervision |
-| `cli.py` | `walmai` command: chat, voice, start/stop/status, doctor, name, setup |
-| `frontend/` | React HUD (OpenUltron se rebranded) + NameSetupGate + PWA manifest |
-
----
-
-## 🧪 Tests
+## Tests
 
 ```powershell
-uv sync --extra dev
-uv run pytest tests/ -q
+uv run pytest tests -q
 ```
 
-Tests `WALMAI_HOME` ko temp dir mein point karte hain — aapki real config safe rehti hai.
+## Privacy
 
----
+- Default bind: `127.0.0.1` (local-only).
+- Config/state: `~/.walmai/` (or `WALMAI_HOME`).
+- STT is local (faster-whisper).
+- TTS default uses Edge TTS when available; local/offline fallbacks exist.
 
-## 🔒 Privacy
+## License
 
-- Sab kuch `127.0.0.1` par default — network se reachable nahi.
-- STT local hai (faster-whisper); audio machine se bahar nahi jata.
-- TTS Edge neural use karta hai (internet chahiye) — offline SAPI fallback available.
-- Cloud models (OmniRoute/OpenAI/etc.) siradag opt-in hain, OpenJarvis ke config se.
-
-## 📄 License
-
-Apache-2.0 (OpenJarvis + OpenUltron dono Apache-2.0 hain; WalmAI bhi wahi follow karta hai).
+Apache-2.0

@@ -3,10 +3,7 @@
 WalmAI keeps its own config at ``~/.walmai/config.toml`` for everything
 WalmAI-specific (AI name/branding, voice, desktop shell, server ports).
 
-The inference brain (engine, model, agent, memory, tools) is delegated to
-OpenJarvis — its ``~/.openjarvis/config.toml`` is read through
-``openjarvis.core.config.load_config()`` exactly like ``jarvis serve`` does,
-so WalmAI inherits the whole engine-discovery/auto-fallback machinery.
+WalmAI manages its own local configuration and inference settings.
 """
 
 from __future__ import annotations

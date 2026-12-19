@@ -395,7 +395,7 @@ def test_finalize_uv_sync_failure(monkeypatch, tmp_path):
 
 def test_finalize_uv_sync_keeps_extras_and_groups(monkeypatch, tmp_path):
     """A bare `uv sync` prunes the wakeword/dev extras and the native group
-    (openjarvis-rust) — the update sync must request the full project."""
+    (walmai-rust) — the update sync must request the full project."""
     from walmai import update_cmd
 
     seen_cmds: list[list[str]] = []

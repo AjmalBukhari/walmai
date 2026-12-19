@@ -2,7 +2,7 @@
 
 ``ensure_services()`` starts (hidden) the WalmAI API server and the HUD
 frontend when they are not already running, auto-picking free ports when other
-apps (OpenJarvis, OpenUltron, anything) hold the defaults.
+other apps hold the defaults.
 """
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]  # .../walmai
-# The WalmAI interface IS the OpenUltron-style UI (React 19 + Vite + Tailwind 4,
-# zinc/slate + cyan, Chakra Petch). Lives in frontend/ — see
-# specs/002-ui-ultron-interface. (app/ is the retired unslop prototype.)
+# The WalmAI interface is the React/Vite UI (React 19 + Vite + Tailwind 4,
+# zinc/slate + cyan, Chakra Petch). Lives in frontend/.
+# (app/ is a retired prototype.)
 FRONTEND = ROOT / "frontend"
 NOWIN = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -154,7 +154,7 @@ def ensure_services(verbose: bool = False) -> tuple[int, int]:
                 stdout=out,
                 stderr=out,
                 creationflags=NOWIN,
-                env={**os.environ, "OPENJARVIS_VITE_PROXY_TARGET": f"http://127.0.0.1:{api_port}"},
+                env={**os.environ, "WALMAI_API_PROXY_TARGET": f"http://127.0.0.1:{api_port}"},
             )
         )
         if verbose:

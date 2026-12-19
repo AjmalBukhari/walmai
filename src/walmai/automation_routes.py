@@ -146,7 +146,7 @@ def del_team(team_id: str) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
-# Schedules (real OpenJarvis TaskScheduler)
+# Schedules (real WalmAI TaskScheduler)
 # ---------------------------------------------------------------------------
 
 
@@ -541,7 +541,7 @@ def get_llamacpp() -> JSONResponse:
 def set_llamacpp(body: LlamaCppBody) -> JSONResponse:
     """Persist a custom llama.cpp endpoint.
 
-    Writes the host into the OpenJarvis config (``[engine.llamacpp]``) and the
+    Writes the host into the WalmAI config (``[engine.llamacpp]``) and the
     API key into the WalmAI config + process environment. The engine reads
     these at construction time, so a server restart is required — the UI says
     so honestly instead of pretending a reload is instant.
@@ -566,8 +566,8 @@ def set_llamacpp(body: LlamaCppBody) -> JSONResponse:
             os.environ["LLAMACPP_API_KEY"] = body.api_key.strip()
     wconfig.save_config(cfg)
 
-    # Mirror the host into the OpenJarvis config so the next start picks it up.
-    from openjarvis.core.paths import get_config_dir
+    # Mirror the host into the WalmAI config so the next start picks it up.
+    from walmai.core.paths import get_config_dir
 
     if host:
         try:
@@ -620,7 +620,7 @@ class ProviderBody(BaseModel):
     api_key: str = Field(default="", max_length=500)
 
 
-# Cloud-API provider selections map onto the OpenJarvis "cloud" engine, which
+# Cloud-API provider selections map onto the WalmAI "cloud" engine, which
 # routes by model prefix and reads the key from the matching environment
 # variable. The mapping + engine builder live in engine_resolve so server
 # startup and live provider switching (Save & apply) share one source of
@@ -659,7 +659,7 @@ _PROVIDER_DEFAULT_URLS = {
 def get_provider(request: Request) -> JSONResponse:
     """Current provider/model preference + the engines WalmAI can route to.
 
-    ``engines`` lists every engine key registered in OpenJarvis (the values
+    ``engines`` lists every engine key registered in WalmAI (the values
     the provider field accepts). ``active`` is what the RUNNING server uses
     right now — after Save & apply it reflects the hot-swapped engine.
     """
@@ -668,8 +668,8 @@ def get_provider(request: Request) -> JSONResponse:
     cfg = wconfig.load_config()
     engines: list[str] = []
     try:
-        import openjarvis.engine  # noqa: F401  (triggers engine registration)
-        from openjarvis.core.registry import EngineRegistry
+        import walmai.engine  # noqa: F401  (triggers engine registration)
+        from walmai.core.registry import EngineRegistry
 
         engines = sorted(EngineRegistry.keys())
     except Exception:

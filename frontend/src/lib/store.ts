@@ -34,9 +34,9 @@ export interface AgentEvent {
 
 // ── localStorage persistence ──────────────────────────────────────────
 
-const CONVERSATIONS_KEY = 'openjarvis-conversations';
-const SETTINGS_KEY = 'openjarvis-settings';
-const LOGS_KEY = 'openjarvis-logs';
+const CONVERSATIONS_KEY = 'walmai-conversations';
+const SETTINGS_KEY = 'walmai-settings';
+const LOGS_KEY = 'walmai-logs';
 
 interface ConversationStore {
   version: 1;
@@ -123,8 +123,8 @@ interface Settings {
   // Accent colour scheme (Appearance): overrides every accent CSS variable.
   accentScheme: import('./accent').AccentScheme;
   apiUrl: string;
-  // Local server API key (OPENJARVIS_API_KEY). Sent as a Bearer token on
-  // /v1 + /api requests so a key-protected `ultron serve` doesn't 401 the
+  // Local server API key (WALMAI_API_KEY). Sent as a Bearer token on
+  // /v1 + /api requests so a key-protected server doesn't 401 the
   // frontend (#266). Empty = no auth header (keyless local default).
   apiKey: string;
   fontSize: 'small' | 'default' | 'large';

@@ -59,8 +59,17 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\*"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{%USERPROFILE}\.walmai"
+Type: filesandordirs; Name: "{localappdata}\walmai-toolchain"
+Type: filesandordirs; Name: "{localappdata}\WalmAI"
+Type: filesandordirs; Name: "{app}"
+
 [Code]
-// WebView2 runtime check — pywebview renders the UI with Edge Chromium /
+// WebView2 runtime check - pywebview renders the UI with Edge Chromium /
 // WebView2. Windows 10/11 ship it, but older/trimmed installs may not have it.
 // Soft warning only: the app still installs; it just may not show its window
 // until the runtime is present.
@@ -82,5 +91,20 @@ begin
              'Install it from: https://developer.microsoft.com/microsoft-edge/webview2/',
              mbInformation, MB_OK);
     end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    // Remove autostart entry
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'WalmAI');
+    // Remove WalmAI user data/config/state
+    DelTree(ExpandConstant('{%USERPROFILE}\.walmai'), True, True, True);
+    // Remove toolchain/cache folders created by WalmAI name
+    DelTree(ExpandConstant('{localappdata}\walmai-toolchain'), True, True, True);
+    DelTree(ExpandConstant('{localappdata}\WalmAI'), True, True, True);
+    DelTree(ExpandConstant('{appdata}\WalmAI'), True, True, True);
   end;
 end;

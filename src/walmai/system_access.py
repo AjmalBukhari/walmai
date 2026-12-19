@@ -9,7 +9,7 @@ silently, nothing is faked. Every action that *does* run is appended to
 Windows implementation (the desktop edition's platform):
 
 * screenshot — PowerShell ``System.Drawing`` CopyFromScreen of the primary
-  monitor (zero third-party dependencies; same approach OpenJarvis uses)
+  monitor (zero third-party dependencies)
 * mouse — ``SetCursorPos`` + ``mouse_event`` (move / click / double / scroll)
 * keyboard — ``SendInput`` ``KEYEVENTF_UNICODE`` for text, VK codes for keys
 * launch — ``os.startfile`` with the OS default handler

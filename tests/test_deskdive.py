@@ -224,7 +224,7 @@ def test_voice_interrupt_never_raises():
 def test_walmai_savings_route_honest():
     """GET /v1/walmai/savings — real telemetry only, no default rate card.
 
-    The OpenJarvis /v1/savings fixture providers (GPT-5.6 Sol, Claude Fable 5,
+    The WalmAI /v1/savings fixture providers (GPT-5.6 Sol, Claude Fable 5,
     Gemini 3.1 Pro) must never leak into the WalmAI panel data.
     """
     from fastapi import FastAPI

@@ -3,7 +3,7 @@
  *
  * Step types (all real):
  *  - ai        → engine.generate with a {placeholder}-templated prompt
- *  - tool      → a real OpenJarvis tool through the ToolExecutor
+ *  - tool      → a real WalmAI tool through the ToolExecutor
  *  - wait      → sleep N seconds
  *  - system    → gated shell command (Settings → System Access)
  *  - condition → safe expression evaluated against the run context
