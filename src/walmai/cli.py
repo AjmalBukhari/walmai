@@ -234,7 +234,11 @@ def _start_daemon(console, port: int | None = None) -> int:
                 f"http://{state['host']}:{state['port']} (PID {state['pid']}, AI: {state.get('ai_name')})"
             )
             return state["port"]
-    console.print("[red]Server failed to start — logs: ~/.walmai/desktop-services.log[/red]")
+    from walmai.config import state_dir
+
+    console.print(
+        f"[red]Server failed to start — logs: {state_dir() / 'desktop-services.log'}[/red]"
+    )
     sys.exit(1)
 
 

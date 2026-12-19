@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from walmai.config import load_config
+from walmai.config import load_config, state_dir
 
 _LOCK = threading.Lock()
 _AUDIT_MAX_BYTES = 10 * 1024 * 1024  # rotate past ~10 MB
@@ -730,7 +730,7 @@ def context_prompt() -> str:
         "• send media keys (play-pause, next, previous, stop) and hardware volume keys",
         "• lock the workstation, sleep, shut down (with cancel), launch files/URLs/apps",
         "• run shell commands (workflow 'system' steps)",
-        "• every action is written to the audit log (~/.walmai/system-audit.jsonl)",
+        f"• every action is written to the audit log ({state_dir() / 'system-audit.jsonl'})",
     ]
     # Live readings — real values, injected per request.
     live: list[str] = []

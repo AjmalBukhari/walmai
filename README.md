@@ -152,7 +152,7 @@ single jagah hai: `branding.py`.
 
 | Module | Kaam |
 |---|---|
-| `config.py` | `~/.walmai/config.toml` — naam, voice, ports; atomic save |
+| `config.py` | `~/.walmai/config.toml` (ya `WALMAI_HOME` override) — naam, voice, ports; atomic save |
 | `branding.py` | Naam replacement engine: `{name}/{Name}/{NAME}` templates, persona prompt, UI strings |
 | `namesetup.py` | First-run flow (CLI prompt, env override `WALMAI_AI_NAME`) |
 | `voice.py` | TTS (Edge neural + metallic FX + SAPI offline fallback), STT (faster-whisper), wake-word (optional extra) |

@@ -3,6 +3,23 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [Unreleased]
+
+### Changed
+- **Everything WalmAI-owned now lives inside the project folder.** Release
+  artifacts (APK + installer) are written to `<repo>/releases/` instead of
+  `~/.walmai/releases/`, and the release keystore moves to
+  `<repo>/.walmai/walmai-release.keystore`. Pointing `WALMAI_HOME` at
+  `<repo>/.walmai` also redirects runtime state (config, logs, models,
+  updates) into the project for dev runs and the installed app.
+  `release-key.ps1` now replaces stale `walmai.*` Gradle credentials instead
+  of only appending, so a moved key can never leave Gradle signing with a
+  dead path. Server-failure and audit-log messages print the real state path.
+- **Note:** the pre-consolidation release keystore was lost with the old
+  `~/.walmai` folder. APKs signed with the new project key carry a different
+  signature: existing Android installs must be uninstalled before the next
+  update install.
+
 ## [0.17.3] — 2026-12-19
 
 ### Added

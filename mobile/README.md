@@ -69,12 +69,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-release.ps1
 ```
 
 Ye kya karta hai:
-1. `scripts\release-key.ps1` — release key **bahar** repo mein banata hai
-   (`~/.walmai/walmai-release.keystore` + creds `~/.gradle/gradle.properties`),
+1. `scripts\release-key.ps1` — release key **repo ke andar** banata hai
+   (`.walmai/walmai-release.keystore` + creds `~/.gradle/gradle.properties`),
    agar maujood na ho. **Keystore ka backup rakhein** — usi signature se
    updates ship honge.
 2. `vite build` → `cap sync android` → `gradlew assembleRelease`
-3. `apksigner verify` + version check → copy `~/.walmai\releases\walmai-<ver>.apk`
+3. `apksigner verify` + version check → copy `<repo>\releases\walmai-<ver>.apk`
 
 Release APK **debug key se ship nahi hoti** (Constitution VI). iOS chahiye to:
 same `frontend/` + `npx cap add ios` (macOS + Xcode zaroori hai).

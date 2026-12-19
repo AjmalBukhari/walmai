@@ -8,8 +8,8 @@ Windows desktop application: a frozen `WalmAI.exe` and an installer.
 | Artifact | Where | What it is |
 |---|---|---|
 | `WalmAI.exe` (+ `_internal\`) | `build\exe\WalmAI\` | The frozen app (PyInstaller **onedir**): Python runtime, the OpenJarvis brain, voice/vision engines, the orb, the tray, and the **built** React UI. |
-| `WalmAI-Setup-<ver>.exe` | `~\.walmai\releases\` | The installer (Inno Setup) — installs to `Program Files\WalmAI`, adds Start-menu + desktop shortcuts. |
-| `WalmAI-<ver>-portable.zip` | `~\.walmai\releases\` | Fallback when Inno Setup is absent: extract anywhere, run `WalmAI.exe`. |
+| `WalmAI-Setup-<ver>.exe` | `<repo>\releases\` | The installer (Inno Setup) — installs to `Program Files\WalmAI`, adds Start-menu + desktop shortcuts. |
+| `WalmAI-<ver>-portable.zip` | `<repo>\releases\` | Fallback when Inno Setup is absent: extract anywhere, run `WalmAI.exe`. |
 
 ## How the exe works
 
@@ -59,7 +59,9 @@ Run `WalmAI-Setup-<ver>.exe` on any Windows 10/11 PC. The **Microsoft Edge
 WebView2 Runtime** is required to render the window (ships with Windows 10/11;
 the installer warns if it is missing). Uninstall from *Settings -> Apps* or the
 Start-menu shortcut. User data (config, memories, models, API keys) lives in
-`~\.walmai` and is untouched by install/uninstall.
+the state directory — `~\.walmai` by default, or wherever `WALMAI_HOME` points
+(this machine: the project's `.walmai\` folder) — and is untouched by
+install/uninstall.
 
 ## Files
 
