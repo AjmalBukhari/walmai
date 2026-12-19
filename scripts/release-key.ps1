@@ -1,8 +1,8 @@
 # WalmAI release signing key (spec 006) - idempotent, never touches the repo.
 #
 # Creates:
-#   ~/.walmai/walmai-release.keystore        (RSA 2048, valid 10000 days)
-#   ~/.gradle/gradle.properties               (walmai.* credentials, appended)
+#   <repo>/.walmai/walmai-release.keystore    (RSA 2048, valid 10000 days)
+#   ~/.gradle/gradle.properties               (walmai.* credentials, replaced)
 #
 # frontend/android/app/build.gradle picks the key up automatically via the
 # GRADLE_USER_HOME properties, then `gradlew.bat assembleRelease` produces a
@@ -11,6 +11,7 @@
 
 $ErrorActionPreference = "Stop"
 
+$repo = Split-Path $PSScriptRoot -Parent
 $tl = Join-Path $env:LOCALAPPDATA "walmai-toolchain"
 $keytoolCandidates = @(
     (Join-Path $tl "jdk21\bin\keytool.exe"),
@@ -29,7 +30,7 @@ if (-not $keytool) {
     exit 1
 }
 
-$walmaiDir = Join-Path $env:USERPROFILE ".walmai"
+$walmaiDir = Join-Path $repo ".walmai"
 $gradleDir = Join-Path $env:USERPROFILE ".gradle"
 $keystore = Join-Path $walmaiDir "walmai-release.keystore"
 $gradleProps = Join-Path $gradleDir "gradle.properties"
@@ -67,14 +68,12 @@ $lines = @(
     "walmai.keyAlias=walmai",
     "walmai.keyPassword=$pass"
 )
+# Replace, don't just append: a stale walmai.keystoreFile from a previous
+# location would make Gradle sign with the wrong (or a missing) key.
 $existing = @()
 if (Test-Path $gradleProps) { $existing = @(Get-Content $gradleProps) }
-foreach ($line in $lines) {
-    $key = ($line -split "=", 2)[0]
-    if (-not ($existing | Where-Object { $_ -like "$key=*" })) {
-        Add-Content -Path $gradleProps -Value $line -Encoding ascii
-    }
-}
+$kept = @($existing | Where-Object { $_ -notmatch '^walmai\.' })
+Set-Content -Path $gradleProps -Value ($kept + $lines) -Encoding ascii
 
 Write-Host ""
 Write-Host "Release key created and wired into Gradle."

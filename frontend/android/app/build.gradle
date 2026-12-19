@@ -26,10 +26,10 @@ try {
     walmaiVersionCode = 1
 }
 
-// Release signing (spec 006): the key lives OUTSIDE the repo —
-// ~/.walmai/walmai-release.keystore, credentials in ~/.gradle/gradle.properties
-// (written once by scripts/release-key.ps1). Without a key, release builds
-// stay unsigned (debug key) — never ship those for sale.
+// Release signing (spec 006): the key lives in <repo>/.walmai/
+// walmai-release.keystore (gitignored); credentials in
+// ~/.gradle/gradle.properties (written once by scripts/release-key.ps1).
+// Without a key, release builds stay unsigned (debug key) - never ship those.
 def ksFileProp = project.findProperty("walmai.keystoreFile")
 def ksStorePass = project.findProperty("walmai.storePassword")
 def hasWalmaiKeystore = (ksFileProp != null) && (ksStorePass != null) && new File(ksFileProp.toString()).exists()

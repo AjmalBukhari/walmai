@@ -3,8 +3,8 @@
 # Pipeline: vite build -> PyInstaller (onedir) -> Inno Setup installer
 #           (or a portable .zip when Inno Setup is not installed).
 #
-# Output: ~/.walmai/releases/WalmAI-Setup-<ver>.exe   (installer)
-#         ~/.walmai/releases/WalmAI-<ver>-portable.zip (fallback)
+# Output: <repo>/releases/WalmAI-Setup-<ver>.exe   (installer)
+#         <repo>/releases/WalmAI-<ver>-portable.zip (fallback)
 #
 # Requires: the project venv (.venv) with the app's dependencies, Node.js for
 # the frontend build, and (optionally) Inno Setup 6 for the installer.
@@ -20,7 +20,7 @@ $pyi = Join-Path $repo ".venv\Scripts\pyinstaller.exe"
 $spec = Join-Path $repo "packaging\walmai.spec"
 $iss = Join-Path $repo "packaging\walmai-setup.iss"
 $dist = Join-Path $repo "build\exe"
-$releases = Join-Path $env:USERPROFILE ".walmai\releases"
+$releases = Join-Path $repo "releases"
 
 # 0) Version from pyproject.toml (single source of truth)
 $ver = "0.0.0"
@@ -86,7 +86,7 @@ if ($cmd) { $iscc = $cmd.Source }
 
 if ($iscc) {
     Write-Host "Inno Setup installer..."
-    & $iscc "/DMyAppVersion=$ver" $iss
+    & $iscc "/DMyAppVersion=$ver" "/DReleasesDir=$releases" $iss
     if ($LASTEXITCODE -ne 0) { Write-Error "Inno Setup compile failed"; exit 1 }
     $setup = Join-Path $releases "WalmAI-Setup-$ver.exe"
     if (Test-Path $setup) {

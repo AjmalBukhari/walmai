@@ -17,8 +17,9 @@ npm-debug.log*
 coverage/
 .nyc_output/
 
-# Secrets / credentials — NEVER commit these (keys live in ~/.walmai and
-# ~/.gradle/gradle.properties, outside the repo, by design).
+# Secrets / credentials — NEVER commit these (the release keystore lives in
+# .walmai/ inside the repo, ignored below; its password lives in
+# ~/.gradle/gradle.properties, outside the repo).
 .env
 .env.*
 !.env.example
@@ -33,7 +34,7 @@ credentials.json
 update-status.json
 update-request.json
 
-# Release artifacts (APKs ship from ~/.walmai/releases, never from the repo)
+# Release artifacts (built into releases/ inside the repo, never committed)
 *.apk
 *.aab
 releases/
@@ -56,6 +57,7 @@ target/
 server.pid
 server.json
 .walmai/
+.openjarvis/
 
 # OS
 .DS_Store

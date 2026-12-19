@@ -5,7 +5,7 @@
 ;
 ;   ISCC.exe /DMyAppVersion=0.14.2 packaging\walmai-setup.iss
 ;
-; Result: ~/.walmai/releases/WalmAI-Setup-<version>.exe — installs to
+; Result: <repo>/releases/WalmAI-Setup-<version>.exe — installs to
 ; Program Files\WalmAI, adds Start-menu + desktop shortcuts, and can launch
 ; the app on finish.
 
@@ -17,7 +17,9 @@
 #define MyAppPublisher "WalmAI"
 #define MyAppExeName "WalmAI.exe"
 #define SourceDir "..\build\exe\WalmAI"
-#define ReleasesDir GetEnv('USERPROFILE') + "\.walmai\releases"
+#ifndef ReleasesDir
+  #define ReleasesDir "..\releases"
+#endif
 
 [Setup]
 ; AppId stays stable across versions so upgrades replace in place.

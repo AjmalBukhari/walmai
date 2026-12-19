@@ -1,7 +1,7 @@
 # WalmAI signed release APK - one command, zero guesswork (spec 006).
 #
 # Pipeline: release key (if missing) -> vite build -> cap sync -> gradle
-# assembleRelease -> apksigner verify -> copy to ~/.walmai/releases/walmai-<ver>.apk
+# assembleRelease -> apksigner verify -> copy to <repo>/releases/walmai-<ver>.apk
 #
 # versionName/versionCode are read from the repo-root pyproject.toml by
 # frontend/android/app/build.gradle, so the APK always matches the package.
@@ -13,8 +13,9 @@ $tl = Join-Path $env:LOCALAPPDATA "walmai-toolchain"
 $env:JAVA_HOME = Join-Path $tl "jdk21"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
-# 0) Release key must exist (creates one on first run)
-$keystore = Join-Path $env:USERPROFILE ".walmai\walmai-release.keystore"
+# 0) Release key must exist (creates one on first run) - lives inside the
+# repo (.walmai/, gitignored) so nothing WalmAI-owned lands outside it.
+$keystore = Join-Path $repo ".walmai\walmai-release.keystore"
 if (-not (Test-Path $keystore)) {
     Write-Host "No release key found - creating one..."
     & (Join-Path $PSScriptRoot "release-key.ps1")
@@ -59,7 +60,7 @@ $pkgLine = $badging | Select-String -Pattern "^package:" | Select-Object -First 
 $ver = "0.0.0"
 if ($pkgLine.Line -match "versionName='([^']+)'") { $ver = $Matches[1] }
 
-$dest = Join-Path $env:USERPROFILE ".walmai\releases"
+$dest = Join-Path $repo "releases"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 $out = Join-Path $dest "walmai-$ver.apk"
 Copy-Item $apk $out -Force
@@ -67,4 +68,4 @@ Copy-Item $apk $out -Force
 $sizeMB = [math]::Round((Get-Item $out).Length / 1MB, 2)
 Write-Host ""
 Write-Host "SIGNED RELEASE APK: $out ($sizeMB MB, versionName $ver)"
-Write-Host "Signature verified. Back up ~/.walmai\walmai-release.keystore!"
+Write-Host "Signature verified. Back up the keystore: $keystore"
