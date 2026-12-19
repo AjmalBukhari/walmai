@@ -3,6 +3,16 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.17.3] — 2026-12-19
+
+### Added
+- **The orb is draggable again.** Drag the top-centre overlay anywhere on
+  the desktop and its position is remembered (`orb-pos.json`); a plain click
+  still opens the app (4 px threshold separates click from drag), and the
+  right-click menu gains "Reset position (top centre)". On every show the
+  position is clamped to the virtual screen, so a resolution change can
+  never strand the orb off-screen.
+
 ## [0.17.2] — 2026-12-19
 
 ### Fixed
