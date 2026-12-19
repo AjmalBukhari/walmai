@@ -337,6 +337,14 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
 
     _wire_speech(app)
 
+    # Per-query skill auto-injection (v0.17.x): every chat request gets the
+    # most relevant SKILL.md guidance appended to the user's message, so the
+    # assistant draws on the skill library without an agent loop or model
+    # tool-calling. Pure-ASGI + best-effort: streaming and chat never break.
+    from walmai.skill_middleware import SkillInjectionMiddleware
+
+    app.add_middleware(SkillInjectionMiddleware)
+
     # Boot honesty: chat must not crash with a bare 500 while disconnected,
     # and a provider that was down at boot is retried in the background until
     # it answers (then hot-applied — the user's explicit choice, never a
@@ -396,6 +404,17 @@ def serve(host: str | None = None, port: int | None = None, *, log_level: str = 
     from walmai import voice as _voice
 
     threading.Thread(target=_voice.prewarm, daemon=True, name="voice-prewarm").start()
+
+    # Pre-build the skill auto-injection index in the background (scanning the
+    # whole library takes a couple of seconds). Chat never waits for it — the
+    # injection simply activates once the index is ready.
+    from walmai import automation as _automation
+
+    threading.Thread(
+        target=_automation.prewarm_skill_index,
+        daemon=True,
+        name="skill-index-prewarm",
+    ).start()
 
     try:
         import uvicorn

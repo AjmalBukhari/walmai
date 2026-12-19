@@ -108,10 +108,18 @@ class SkillsConfig:
     ``library_dirs`` holds extra roots scanned by the skills library (the
     Walmind-Chat library, caveman skills, anything the user points at).
     ``active`` lists skill names whose content is injected into the persona.
+    ``auto_inject`` turns on per-query skill injection: every chat message
+    searches the library index for the most relevant SKILL.md files and
+    appends their guidance to the request as an internal reference. It is
+    deliberately safe — no agent loop, no model function-calling, and the
+    streaming response is untouched.
     """
 
     library_dirs: list[str] = field(default_factory=list)
     active: list[str] = field(default_factory=list)
+    auto_inject: bool = True
+    auto_inject_max: int = 3
+    auto_inject_max_chars: int = 6000
 
 
 @dataclass
@@ -215,6 +223,15 @@ def _default_document() -> tomlkit.TOMLDocument:
     skills.add("library_dirs", tomlkit.array())
     skills.add(tomlkit.comment("skill names activated into the persona system prompt"))
     skills.add("active", tomlkit.array())
+    skills.add(
+        tomlkit.comment(
+            "per-query skill auto-injection: search the library for the most "
+            "relevant SKILL.md files and append their guidance to each chat request"
+        )
+    )
+    skills.add("auto_inject", True)
+    skills.add("auto_inject_max", 3)
+    skills.add("auto_inject_max_chars", 6000)
     doc.add("skills", skills)
 
     token_saver = tomlkit.table()
@@ -317,9 +334,15 @@ def load_config() -> WalmAIConfig:
         if skills_tbl is not None:
             lib_dirs = skills_tbl.get("library_dirs", None)
             active = skills_tbl.get("active", None)
+            auto_inject = skills_tbl.get("auto_inject", None)
+            auto_max = skills_tbl.get("auto_inject_max", None)
+            auto_chars = skills_tbl.get("auto_inject_max_chars", None)
             skills = SkillsConfig(
                 library_dirs=[str(d) for d in lib_dirs] if lib_dirs is not None else [],
                 active=[str(s) for s in active] if active is not None else [],
+                auto_inject=True if auto_inject is None else bool(auto_inject),
+                auto_inject_max=3 if auto_max is None else int(auto_max),
+                auto_inject_max_chars=6000 if auto_chars is None else int(auto_chars),
             )
 
         token_saver = TokenSaverConfig()
@@ -415,6 +438,9 @@ def save_config(cfg: WalmAIConfig) -> None:
         sk_tbl = doc["skills"]
         sk_tbl["library_dirs"] = list(cfg.skills.library_dirs)
         sk_tbl["active"] = list(cfg.skills.active)
+        sk_tbl["auto_inject"] = bool(cfg.skills.auto_inject)
+        sk_tbl["auto_inject_max"] = int(cfg.skills.auto_inject_max)
+        sk_tbl["auto_inject_max_chars"] = int(cfg.skills.auto_inject_max_chars)
 
         if "token_saver" not in doc:
             doc.add("token_saver", tomlkit.table())

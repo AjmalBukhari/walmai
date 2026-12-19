@@ -3,6 +3,26 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.17.1] — 2026-12-19
+
+### Added
+- **Per-query skill auto-injection** — the safe "always use the skill library"
+  path. Every chat request searches the SKILL.md library (a cached index of
+  ~5 000 skills, keyword relevance with a precision-first threshold) and
+  appends the most relevant skill guidance to the user's message as an
+  internal reference. Deliberately no agent loop and no model tool-calling,
+  and the streaming response passes through untouched — chat never breaks
+  because of it. The index is pre-built in a background thread at boot, so
+  requests never pay the scan cost. Toggle: `skills.auto_inject` (default on),
+  `skills.auto_inject_max` (3), `skills.auto_inject_max_chars` (6000).
+- **Teams confirmed real and wired**: the role-pipeline team feature
+  (`automation.run_team` + `/v1/walmai/teams*` routes + the teams UI) runs
+  each role through the engine with the earlier outputs in context.
+
+### Changed
+- Config `[skills]` gains `auto_inject`, `auto_inject_max` and
+  `auto_inject_max_chars`; existing config files keep working (defaults).
+
 ## [0.17.0] — 2026-12-19
 
 ### Added

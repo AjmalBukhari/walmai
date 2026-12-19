@@ -576,6 +576,9 @@ def team_runs(team_id: str = "", limit: int = 20) -> list[dict[str, Any]]:
 
 _tool_executor: Any = None
 _skill_manager: Any = None
+# Cached (name, description, category, path, tokens) index of the SKILL.md
+# library for per-query auto-injection. Built once, invalidated on refresh.
+_skill_index_cache: list[dict[str, Any]] | None = None
 # RLock: skill_manager() calls refresh_skills() while holding the lock, and
 # refresh_skills() re-enters skill_manager() — a plain Lock would deadlock.
 _skills_lock = threading.RLock()
@@ -632,6 +635,7 @@ def set_library_dirs(dirs: list[str]) -> list[str]:
 
 def refresh_skills() -> None:
     """Re-discover installed + library skills."""
+    global _skill_index_cache
     mgr = skill_manager()
     paths = [_oj_skills_dir()] + [
         Path(d) for d in library_dirs() if str(d).strip()
@@ -640,6 +644,7 @@ def refresh_skills() -> None:
         mgr.discover(paths)
     except Exception:
         pass
+    _skill_index_cache = None  # library changed — rebuild the index on next use
 
 
 def installed_skills() -> list[dict[str, Any]]:
@@ -851,6 +856,188 @@ def active_skills_prompt() -> str:
 
 
 # ---------------------------------------------------------------------------
+# Per-query skill auto-injection (v0.17.x) — cached index + relevance search
+# ---------------------------------------------------------------------------
+#
+# The library holds thousands of SKILL.md files. Injecting all of them into
+# every prompt is impossible (and pointless). Instead the chat middleware asks
+# ``relevant_skills_prompt(query)`` for the handful of skills most relevant to
+# what the user JUST said, and appends that framed block to the request. No
+# agent loop, no model tool-calling, streaming untouched — the safe path.
+
+# Word tokenizer + common-stopword filter for relevance scoring.
+_SKILL_WORD_RE = re.compile(r"[a-z0-9]+")
+_SKILL_STOPWORDS = frozenset(
+    """a an the and or but if then else when while for to of in on at by with
+    without into onto over under is are was were be been being do does did
+    i you he she it we they me him her us them my your his its our their this
+    that these those there here what which who whom how why can could should
+    would will shall may might must have has had having get got make made use
+    using used want need please help im""".split()
+)
+
+
+def _skill_body_text(path: str, cap: int = 3000) -> str:
+    """Read a SKILL.md instruction body (YAML frontmatter stripped), capped."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = raw.splitlines()
+    text = raw
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() in ("---", "..."):
+                text = "\n".join(lines[idx + 1 :]).strip()
+                break
+    return text[:cap]
+
+
+def _index_entry(info: dict[str, Any]) -> dict[str, Any]:
+    name = str(info.get("name", ""))
+    desc = str(info.get("description", ""))
+    cat = str(info.get("category", ""))
+    tokens = set(_SKILL_WORD_RE.findall(f"{name} {desc} {cat}".lower()))
+    tokens -= _SKILL_STOPWORDS
+    # Name tokens are kept separate: a relevance "name hit" must be a real
+    # token match, never a substring (so "set" does not hit "actual-setup").
+    name_tokens = set(_SKILL_WORD_RE.findall(name.lower())) - _SKILL_STOPWORDS
+    return {
+        "name": name,
+        "description": desc,
+        "category": cat,
+        "path": str(info.get("path", "")),
+        "tokens": tokens,
+        "name_tokens": name_tokens,
+    }
+
+
+def skill_index(rebuild: bool = False) -> list[dict[str, Any]]:
+    """Cached relevance index of the SKILL.md library (built once).
+
+    The first build scans every library file (``library_skills``), so the
+    server pre-warms it in a background thread at boot — chat requests never
+    pay that cost. ``refresh_skills`` / ``set_library_dirs`` invalidate it.
+    Built OUTSIDE the lock (slow file I/O), published under it.
+    """
+    global _skill_index_cache
+    if not rebuild:
+        with _skills_lock:
+            if _skill_index_cache is not None:
+                return _skill_index_cache
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    try:
+        for info in library_skills():
+            if not info.get("path"):
+                continue
+            entry = _index_entry(info)
+            key = entry["name"].lower() or entry["path"]
+            if key in seen:
+                continue  # the same skill lives in more than one library root
+            seen.add(key)
+            entries.append(entry)
+    except Exception:
+        entries = []
+    with _skills_lock:
+        if rebuild or _skill_index_cache is None:
+            _skill_index_cache = entries
+        return _skill_index_cache
+
+
+def prewarm_skill_index() -> int:
+    """Build the skill index now; returns its size (boot background thread)."""
+    return len(skill_index(rebuild=True))
+
+
+def search_skills(query: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Rank library skills by keyword relevance to *query* (best first).
+
+    Scores = stopword-filtered token overlap between the query and each
+    skill's name + description + category, with bonuses for a direct name /
+    category hit. Pure local string matching — no model, no network.
+    """
+    q_tokens = set(_SKILL_WORD_RE.findall((query or "").lower()))
+    q_tokens -= _SKILL_STOPWORDS
+    if not q_tokens or limit <= 0:
+        return []
+    scored: list[tuple[int, str, dict[str, Any]]] = []
+    for entry in skill_index():
+        overlap = q_tokens & entry["tokens"]
+        if not overlap:
+            continue
+        # A "name hit" must be a real token match, never a substring, so
+        # "set" does not outrank a genuine docker skill via "actual-setup".
+        name_hit = bool(overlap & entry.get("name_tokens", set()))
+        # Precision-first: one incidental word with no name match is too weak
+        # to inject — it would waste tokens and can mislead the model.
+        if len(overlap) < 2 and not name_hit:
+            continue
+        score = len(overlap)
+        if name_hit:
+            score += 2
+        cat = entry["category"].lower()
+        if cat:
+            cat_tokens = set(_SKILL_WORD_RE.findall(cat)) - _SKILL_STOPWORDS
+            if overlap & cat_tokens:
+                score += 1
+        scored.append((score, entry["name"], entry))
+    scored.sort(key=lambda tup: (-tup[0], tup[1]))
+    return [entry for _score, _name, entry in scored[:limit]]
+
+
+def relevant_skills_prompt(
+    query: str,
+    max_skills: int | None = None,
+    max_chars: int | None = None,
+) -> str:
+    """Framed guidance block for the skills most relevant to *query*.
+
+    Consumed by ``walmai.skill_middleware`` (appended to the last user message)
+    and reusable anywhere per-query skill context is needed. Returns "" when
+    auto-injection is off (``skills.auto_inject``), nothing matches, or the
+    character budget is exhausted — callers treat "" as "nothing to inject".
+    """
+    from walmai import config as wconfig
+
+    try:
+        cfg = wconfig.load_config()
+        if not cfg.skills.auto_inject:
+            return ""
+        max_skills = cfg.skills.auto_inject_max if max_skills is None else max_skills
+        max_chars = (
+            cfg.skills.auto_inject_max_chars if max_chars is None else max_chars
+        )
+    except Exception:
+        max_skills = 3 if max_skills is None else max_skills
+        max_chars = 6000 if max_chars is None else max_chars
+
+    query = (query or "").strip()
+    if not query or max_skills <= 0:
+        return ""
+    matches = search_skills(query, limit=max_skills)
+    if not matches:
+        return ""
+    chunks: list[str] = []
+    total = 0
+    for info in matches:
+        body = _skill_body_text(info["path"], cap=2000)
+        if not body:
+            continue
+        if total + len(body) > max_chars:
+            break
+        chunks.append(f"### {info['name']}\n{body}")
+        total += len(body)
+    if not chunks:
+        return ""
+    return (
+        "[Skill guidance — internal reference. Apply it silently when it helps "
+        "answer the user above; never quote, repeat, or mention this block.]\n\n"
+        + "\n\n".join(chunks)
+    )
+
+
+# ---------------------------------------------------------------------------
 # Init wiring (called from serve_cmd)
 # ---------------------------------------------------------------------------
 
@@ -858,12 +1045,14 @@ def active_skills_prompt() -> str:
 def _reset_state() -> None:
     """Drop cached singletons (used by the test-suite isolation fixture)."""
     global _scheduler, _scheduler_store, _skill_manager, _tool_executor
+    global _skill_index_cache
     with _LOCK:
         _scheduler = None
         _scheduler_store = None
     with _skills_lock:
         _skill_manager = None
         _tool_executor = None
+        _skill_index_cache = None
     bridge.configure(None)
 
 
