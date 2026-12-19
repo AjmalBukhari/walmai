@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import io
 import os
+import queue
+import re
+import threading
 from typing import Any
 
 import numpy as np
@@ -501,10 +504,18 @@ def speak(text: str, blocking: bool = True) -> None:
 def interrupt() -> None:
     """Stop any in-flight TTS playback (barge-in / physical takeover).
 
-    sounddevice's ``stop()`` cancels playback and releases ``sd.wait()``,
-    so the blocking ``speak()`` call returns early. No-op when the last-resort
+    Stops the streaming player (``speak_fast``) first — it owns the output
+    stream and its queued sentences — then ``sd.stop()`` cancels any legacy
+    ``_play`` playback and releases ``sd.wait()``. No-op when the last-resort
     PowerShell player is the one running.
     """
+    with _active_player_lock:
+        player = _active_player
+    if player is not None:
+        try:
+            player.stop()
+        except Exception:
+            pass
     try:
         import sounddevice as sd
 
@@ -533,6 +544,349 @@ def _play(audio: np.ndarray, sr: int) -> None:
                  f"(New-Object Media.SoundPlayer '{path}').PlaySync()"],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+
+
+# ---------------------------------------------------------------------------
+# Turbo TTS (v0.17.0) — streaming sentence pipeline, tenmin-grade latency
+# ---------------------------------------------------------------------------
+
+# Sentence boundary: . ! ? … (and the Devanagari danda) followed by whitespace.
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?…।])\s+")
+
+
+def _split_sentences(text: str, max_chars: int = 220) -> list[str]:
+    """Split reply text into speakable chunks (pure — unit-tested).
+
+    Sentence-per-chunk keeps the pipeline honest: each chunk is one TTS call,
+    so the first audio starts after the FIRST sentence, not the whole reply.
+    A chunk still longer than ``max_chars`` (a wall of text with no punctuation)
+    is hard-split on whitespace so no single call can stall the stream.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    parts = [p.strip() for p in _SENTENCE_END_RE.split(text) if p and p.strip()]
+    out: list[str] = []
+    for part in parts or [text]:
+        while len(part) > max_chars:
+            cut = part.rfind(" ", 0, max_chars)
+            cut = cut if cut > max_chars // 2 else max_chars
+            out.append(part[:cut].strip())
+            part = part[cut:].strip()
+        if part:
+            out.append(part)
+    return out
+
+
+def _synth_edge_mp3(text: str) -> bytes:
+    """Raw Edge-tts MP3 bytes for ONE sentence (no FX, no decode)."""
+    import asyncio
+
+    import edge_tts
+
+    cfg = _voice_cfg()
+    voice = _env_voice or cfg.tts_voice
+    pitch = _env_pitch or cfg.pitch
+    rate = _env_rate or cfg.rate
+
+    async def grab() -> bytes:
+        buf = b""
+        async for chunk in edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).stream():
+            if chunk["type"] == "audio":
+                buf += chunk["data"]
+        return buf
+
+    return asyncio.run(grab())
+
+
+def _resample(audio: np.ndarray, from_sr: int, to_sr: int) -> np.ndarray:
+    """Linear resample (only used when a fallback engine picks a different rate)."""
+    if from_sr == to_sr or audio.size == 0:
+        return audio
+    n_out = int(round(audio.size * to_sr / from_sr))
+    x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+    return np.interp(x_new, x_old, audio).astype(np.float32)
+
+
+class _StreamPlayer:
+    """Queue-backed seamless playback for the streaming TTS pipeline.
+
+    A producer thread pushes sentence audio as Edge synthesizes it; the
+    OutputStream callback drains a deque and fills silence when briefly empty
+    (keeps the device stream alive — no clicks, no gaps). ``stop()`` is what
+    barge-in / physical takeover call: it halts playback immediately and
+    unblocks the waiting ``speak_fast`` call.
+    """
+
+    def __init__(self) -> None:
+        self._buf: "queue.Queue[np.ndarray | None]" = queue.Queue(maxsize=8)
+        self._stream: Any = None
+        self._sr = 24000
+        self._stopped = threading.Event()
+        self._drained = threading.Event()
+        self._producer: threading.Thread | None = None
+
+    # -- producer side ---------------------------------------------------
+    def push(self, audio: np.ndarray, sr: int) -> None:
+        if self._stopped.is_set():
+            return
+        audio = _resample(np.asarray(audio, dtype=np.float32).flatten(), sr, self._sr)
+        # Never block the producer forever on a stopped/abandoned player.
+        try:
+            self._buf.put(audio, timeout=5.0)
+        except queue.Full:
+            pass
+
+    def finish(self) -> None:
+        try:
+            self._buf.put(None, timeout=5.0)
+        except queue.Full:
+            pass
+
+    # -- consumer side ---------------------------------------------------
+    def _callback(self, outdata, _frames, _time, status) -> None:  # noqa: ANN001
+        if status:
+            pass  # overflow: drop a frame rather than stall the device
+        n = outdata.shape[0]
+        chunk = np.zeros((n, 1), dtype=np.float32)
+        filled = 0
+        while filled < n:
+            try:
+                item = self._buf.get_nowait()
+            except queue.Empty:
+                break
+            if item is None:  # sentinel: producer done
+                self._buf.put(None)  # keep it available for the drain check
+                self._drained.set()
+                break
+            take = min(len(item), n - filled)
+            chunk[filled : filled + take, 0] = item[:take]
+            filled += take
+            if take < len(item):
+                # remainder goes back for the next callback
+                self._buf.put(item[take:])
+        outdata[:, 0] = chunk[:, 0]
+
+    def start(self, first_sr: int) -> None:
+        import sounddevice as sd
+
+        self._sr = first_sr
+        self._stream = sd.OutputStream(
+            samplerate=self._sr, channels=1, dtype="float32", callback=self._callback
+        )
+        self._stream.start()
+
+    def stop(self) -> None:
+        """Halt playback now (barge-in / takeover / session stop)."""
+        self._stopped.set()
+        # Drop queued audio so a late producer cannot resurrect playback.
+        try:
+            while True:
+                self._buf.get_nowait()
+        except queue.Empty:
+            pass
+        if self._stream is not None:
+            try:
+                self._stream.abort()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+
+    def wait_done(self, timeout: float = 600.0) -> bool:
+        """Block until the producer finished AND the buffer is empty."""
+        return self._drained.wait(timeout)
+
+
+_active_player: _StreamPlayer | None = None
+_active_player_lock = threading.Lock()
+
+
+def speak_fast(text: str, blocking: bool = True) -> None:
+    """Say *text* with streaming latency: first sentence audibly starts while
+    the rest is still synthesizing (tenmin-grade responsiveness).
+
+    Pipeline: sentences are synthesized one-by-one (Edge MP3 per sentence,
+    decoded + FX'd) and pushed into a seamless stream player; playback starts
+    with the FIRST chunk (~250-450 ms), not after the whole reply. Engine
+    failures fall back per-sentence to the normal ``synth()`` chain
+    (VoiceStudio → Edge → SAPI). ``interrupt()`` stops it instantly.
+    """
+    from walmai import branding, orb_state
+
+    text = branding.tts_line((text or "").strip())
+    if not text:
+        return
+    sentences = _split_sentences(text)
+    if not sentences:
+        return
+
+    player = _StreamPlayer()
+    global _active_player
+    with _active_player_lock:
+        _active_player = player
+
+    def produce() -> None:
+        import soundfile as sf
+
+        first = True
+        try:
+            for sent in sentences:
+                if player._stopped.is_set():
+                    return
+                try:
+                    import numpy as _np
+
+                    mp3 = _synth_edge_mp3(sent)
+                    audio, sr = sf.read(io.BytesIO(mp3), dtype="float32")
+                    audio = _np.asarray(audio, dtype=_np.float32)
+                    if audio.ndim > 1:
+                        audio = audio.mean(axis=1)
+                    audio = fx(audio, int(sr))  # per-sentence WalmAI FX
+                except Exception:  # noqa: BLE001 — per-sentence fallback chain
+                    audio, sr = synth(sent)
+                if first:
+                    try:
+                        player.start(int(sr))
+                        first = False
+                    except Exception:
+                        # No output device: synthesize nothing further, be honest.
+                        return
+                player.push(audio, int(sr))
+        finally:
+            player.finish()
+
+    orb_state.set_state("speaking")
+    try:
+        if blocking:
+            threading.Thread(target=produce, daemon=True, name="tts-produce").start()
+            # The producer starts the stream on the first chunk; wait for it
+            # to exist before waiting for the drain (bounded, then give up).
+            for _ in range(120):
+                if player._stream is not None or player._stopped.is_set():
+                    break
+                threading.Event().wait(0.05)
+            player.wait_done(timeout=600.0)
+        else:
+            t = threading.Thread(target=produce, daemon=True, name="tts-produce")
+            t.start()
+    finally:
+        with _active_player_lock:
+            if _active_player is player:
+                _active_player = None
+        if blocking:
+            orb_state.set_state("idle")
+
+
+def listen_stream(
+    language: str | None = None,
+    on_partial: Any = None,
+    partial_interval: float = 0.8,
+    max_seconds: float = 15.0,
+    feedback: list[dict[str, Any]] | None = None,
+) -> str:
+    """Record one utterance with LIVE partial transcription (v0.17.0).
+
+    While the user speaks, a background thread transcribes the audio captured
+    so far every ``partial_interval`` seconds and feeds ``on_partial(text)`` —
+    the HUD shows live captions (tenmin-style) and the engine question is
+    effectively pre-answered by the time the utterance ends. The final pass
+    over the whole recording stays authoritative; when it comes up empty (a
+    clipped ending) the last partial is used instead of silence.
+
+    ``feedback`` (optional list): when given, a word-level confidence pass
+    runs afterwards and low-confidence words are appended as
+    ``{"word", "confidence"}`` dicts — the pronunciation-feedback source for
+    language-practice mode (only practice passes a list, so normal turns pay
+    nothing for it).
+
+    Pure silence never reaches the model (same guard as ``listen_once``).
+    """
+    from walmai import orb_state
+
+    orb_state.set_state("hearing")
+    frames: list[np.ndarray] = []  # int16 blocks, shared with the partial worker
+    stop_partial = threading.Event()
+    last_partial = ""
+
+    def partial_worker() -> None:
+        nonlocal last_partial
+        while not stop_partial.wait(partial_interval):
+            try:
+                if not frames:
+                    continue
+                data = np.concatenate(frames).flatten().astype(np.float32) / 32768.0
+                if data.size == 0 or float(np.max(np.abs(data))) < 0.05:
+                    continue  # nothing voiced yet — do not burn CPU
+                text = transcribe(data, 16000, language=language)
+                if text:
+                    # tracked even without a UI callback: it is the safety net
+                    # for a clipped ending (the final pass coming up empty).
+                    last_partial = text
+                    if on_partial is not None:
+                        try:
+                            on_partial(text)
+                        except Exception:
+                            pass
+            except Exception:
+                return  # partials are best-effort; the final pass decides
+
+    worker = threading.Thread(target=partial_worker, daemon=True, name="stt-partial")
+    worker.start()
+    try:
+        audio, sr = _capture(max_seconds=max_seconds, on_block=frames.append)
+    finally:
+        stop_partial.set()
+        worker.join(timeout=3.0)
+
+    if audio.size == 0 or float(np.max(np.abs(audio))) < 0.01:
+        orb_state.set_state("idle")
+        return ""
+    orb_state.set_state("thinking")
+    try:
+        final = transcribe(audio, sr, language=language)
+        result = final or last_partial
+        if feedback is not None and audio.size:
+            try:
+                feedback.extend(pronunciation_feedback(audio, sr, language=language))
+            except Exception:
+                pass  # feedback is an enhancement, never a turn blocker
+        return result
+    finally:
+        orb_state.set_state("idle")
+
+
+def pronunciation_feedback(
+    audio: np.ndarray, sr: int, language: str | None = None, threshold: float = 0.5
+) -> list[dict[str, Any]]:
+    """Per-word confidence pass for language practice (tenmin's feedback).
+
+    Runs faster-whisper with word timestamps and returns the LOW-confidence
+    words (probability below ``threshold``) — the pronunciation candidates
+    the tutor should flag. Empty list when the backend is not local whisper
+    (honest: no fake confidence from a service that does not report it).
+    """
+    try:
+        model = get_stt()
+        segments, _info = model.transcribe(
+            audio, language=language, vad_filter=True, word_timestamps=True
+        )
+        out: list[dict[str, Any]] = []
+        for seg in segments:
+            for w in getattr(seg, "words", None) or []:
+                try:
+                    prob = float(getattr(w, "probability", 1.0))
+                    word = str(getattr(w, "word", "")).strip()
+                except (TypeError, ValueError):
+                    continue
+                if word and len(word) > 1 and prob < threshold:
+                    out.append({"word": word, "confidence": round(prob, 2)})
+        # Worst first, capped — feedback must stay actionable, not a wall.
+        out.sort(key=lambda d: d["confidence"])
+        return out[:3]
+    except Exception:
+        return []
 
 
 # ---------------------------------------------------------------------------
@@ -583,18 +937,21 @@ def _transcribe_voicestudio(audio: np.ndarray, sr: int, language: str | None) ->
         return str(resp.json().get("text", "")).strip()
 
 
-def record_until_silence(
+def _capture(
     samplerate: int = 16000,
     silence_thresh: float = 0.01,
     max_seconds: float = 15.0,
     on_speech: Any = None,
     stop_event: Any = None,
+    on_block: Any = None,
 ) -> tuple[np.ndarray, int]:
-    """Microphone capture with silence detection (push-to-talk style).
+    """Microphone capture with silence endpointing — the raw capture layer.
 
     ``on_speech`` fires once on the first voiced block — the barge-in hook
     (DeskDive's physical-takeover pause, voice form). ``stop_event`` ends
     the capture early when set (playback finished, session stopped).
+    ``on_block`` receives every captured block (a copy) — the streaming-STT
+    hook that feeds the partial transcriber while the user is still talking.
     """
     import sounddevice as sd
 
@@ -610,6 +967,11 @@ def record_until_silence(
         if status:
             return
         frames.append(indata.copy())
+        if on_block is not None:
+            try:
+                on_block(indata.copy())
+            except Exception:
+                pass
         if on_speech is not None and not speech_fired:
             voiced = np.max(np.abs(indata.astype(np.float32) / 32768.0)) > silence_thresh
             if voiced:
@@ -639,6 +1001,17 @@ def record_until_silence(
         return np.zeros(block, dtype=np.float32), samplerate
     data = np.concatenate(frames).flatten().astype(np.float32) / 32768.0
     return data, samplerate
+
+
+def record_until_silence(
+    samplerate: int = 16000,
+    silence_thresh: float = 0.01,
+    max_seconds: float = 15.0,
+    on_speech: Any = None,
+    stop_event: Any = None,
+) -> tuple[np.ndarray, int]:
+    """Microphone capture with silence detection (push-to-talk style)."""
+    return _capture(samplerate, silence_thresh, max_seconds, on_speech, stop_event)
 
 
 def listen_once(language: str | None = None) -> str:

@@ -230,11 +230,16 @@ class TestLoopIntegration:
         script = ["open notepad", "yes do it", "goodbye"]
         spoken: list[str] = []
 
-        def fake_listen(language=None):
-            return script.pop(0) if script else ""
+        def fake_listen(language=None, on_partial=None, **_kw):
+            item = script.pop(0) if script else ""
+            if on_partial and item:
+                on_partial(item)
+            return item
 
-        monkeypatch.setattr(voice, "listen_once", fake_listen)
-        monkeypatch.setattr(voice, "speak", lambda text, blocking=True: spoken.append(text))
+        monkeypatch.setattr(voice, "listen_stream", fake_listen)
+        monkeypatch.setattr(
+            voice, "speak_fast", lambda text, blocking=True: spoken.append(text)
+        )
 
         import httpx
 
@@ -314,7 +319,12 @@ class TestWakeWordActivation:
 
         monkeypatch.setattr(voice, "listen_once", lambda language=None: "open notepad")
         spoken: list[str] = []
-        monkeypatch.setattr(voice, "speak", lambda text, blocking=True: spoken.append(text))
+        # v0.17.0: wake-word activation speaks through the streaming pipeline
+        # (speak_fast) — and actually PLAYS it (the old speak(blocking=False)
+        # path synthesized without playing).
+        monkeypatch.setattr(
+            voice, "speak_fast", lambda text, blocking=True: spoken.append(text)
+        )
 
         asked: list[str] = []
 

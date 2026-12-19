@@ -26,11 +26,16 @@ def client():
 
 @pytest.fixture()
 def blocked_mic(monkeypatch):
-    """voice.listen_once blocks forever — the loop waits, never opens audio."""
+    """Both listen paths block forever — the loop waits, never opens audio."""
     from walmai import voice
 
     gate = threading.Event()
     monkeypatch.setattr(voice, "listen_once", lambda language=None: gate.wait(30) or "")
+    monkeypatch.setattr(
+        voice,
+        "listen_stream",
+        lambda language=None, on_partial=None, **_kw: gate.wait(30) or "",
+    )
     yield gate
     gate.set()
     conversation.stop()

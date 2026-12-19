@@ -204,7 +204,11 @@ def _default_activate(model_name: str) -> None:
         if reply:
             orb_state.set_state("speaking")
             try:
-                voice.speak(reply, blocking=False)
+                # Streaming TTS (v0.17.0): first sentence audible immediately,
+                # the rest synthesizes while it plays. (blocking=True also
+                # fixes the old speak(blocking=False) bug: that path
+                # synthesized the reply but never played it.)
+                voice.speak_fast(reply, blocking=True)
             except Exception:
                 pass
         orb_state.set_state("idle")

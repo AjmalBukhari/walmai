@@ -53,11 +53,27 @@ def fake_voice(monkeypatch):
         state["calls"].append("")
         return ""
 
+    def listen_stream(
+        language=None,
+        on_partial=None,
+        partial_interval=0.8,
+        max_seconds=15.0,
+        feedback=None,
+    ):
+        # v0.17.0: the loop streams; the fake replays the same script and
+        # fires one partial so the live-caption path is exercised too.
+        text = listen_once(language=language)
+        if on_partial and text:
+            on_partial(text)
+        return text
+
     def speak(text, blocking=True):
         state["spoken"].append(text)
 
     monkeypatch.setattr(voice, "listen_once", listen_once)
+    monkeypatch.setattr(voice, "listen_stream", listen_stream)
     monkeypatch.setattr(voice, "speak", speak)
+    monkeypatch.setattr(voice, "speak_fast", speak)
     return state
 
 

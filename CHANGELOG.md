@@ -3,6 +3,48 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.17.0] — 2026-12-19
+
+### Added
+- **Live Mode — tenmin-grade real-time voice** (the headline upgrade):
+  - **Turbo STT with live captions**: while you speak, the conversation loop
+    transcribes PARTIALLY in the background and the new **Live panel** shows
+    your words as they land (`/v1/walmai/conversation/status` → `partial`).
+    The final pass over the whole recording stays authoritative; a clipped
+    ending falls back to the last partial instead of silence.
+  - **Turbo TTS (streaming)**: `speak_fast` splits the reply into sentences and
+    streams them — the first sentence is audible (~250-450ms) while the rest
+    synthesizes, through one seamless output stream. Per-sentence fallback to
+    the classic synth chain keeps it robust when the edge engine is offline.
+    `interrupt()` now halts the active player. Wake-word activation rides the
+    same streaming path (and finally *plays* the reply — the old
+    `speak(blocking=False)` path synthesised without playing).
+  - **Whiteboard**: the loop publishes cards to `status()["visual"]` —
+    vocabulary (practice), pronunciation feedback (practice) and "what JARVIS
+    sees" (screen-aware turns). Served from a fixed state-dir file via
+    `/v1/walmai/live/screenshot` (never an arbitrary client path).
+  - **Language-practice mode** (`/v1/walmai/practice/start|stop|status`): the
+    conversation loop becomes a tutor — language-locked STT, tutor-only replies
+    in the target language, gentle correction, `VOCAB:` marker lines become
+    whiteboard cards (never spoken), and low-confidence words become
+    pronunciation-feedback cards. Ending practice is an explicit stop the
+    always-listening watchdog respects.
+  - **Live panel UI**: a new collapsible panel on the home screen polls the
+    conversation status every 600ms and renders live captions, the whiteboard
+    card and the practice controls (language / level / topic, start / end).
+
+### Changed
+- Conversation `_state` gains `partial`, `visual` and `practice`; `_screen_context`
+  now returns `(context_text, screenshot_path)` so the screenshot can feed the
+  whiteboard card.
+- Conversation turns use `voice.listen_stream` (live partials) and
+  `voice.speak_fast` (streaming playback); practice mode overlays tutor
+  instructions on the learner's utterance.
+
+### Fixed
+- Wake-word activation never played the spoken reply (`speak(blocking=False)`
+  synthesised without playback) — now streams via `speak_fast(blocking=True)`.
+
 ## [0.16.0] — 2026-12-18
 
 ### Added

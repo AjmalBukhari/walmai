@@ -193,8 +193,10 @@ def test_conversation_screen_default_from_config():
 def test_screen_context_shape():
     from walmai import conversation
 
-    ctx = conversation._screen_context()
+    # v0.17.0: (context text, screenshot path or None)
+    ctx, shot = conversation._screen_context()
     assert isinstance(ctx, str)
+    assert shot is None or isinstance(shot, str)
     # foreground + cursor are Windows-gated; on this machine at least one part exists
     if ctx:
         assert "foreground window:" in ctx or "cursor at (" in ctx or "screenshot saved to" in ctx

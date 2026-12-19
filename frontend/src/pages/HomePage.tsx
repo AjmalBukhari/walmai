@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Mic, MicOff, Loader2, Send, CameraOff, Maximize2, X } from 'lucide-react';
 import { AIOrb } from '../components/orb/AIOrb';
+import { LivePanel } from '../components/LivePanel';
 import { WindowControls } from '../components/shell/WindowControls';
 import { SystemPanel } from '../components/Chat/SystemPanel';
 import { useOrbState } from '../lib/orbState';
@@ -307,6 +308,9 @@ export function HomePage() {
               </span>
             )}
           </div>
+
+          {/* Live feed: live captions + whiteboard + practice controls (v0.17.0) */}
+          <LivePanel />
 
           {/* Transcript panel (show/hide) with chat input */}
           <div

@@ -1208,6 +1208,23 @@ export const stageInferenceSource = (
 // WalmAI voice control (v0.9.0): conversation mode, engines, hotkey, wake word
 // ---------------------------------------------------------------------------
 
+/** A whiteboard card published by the conversation loop (v0.17.0). */
+export interface LiveVisualCard {
+  kind: 'vocab' | 'feedback' | 'screen';
+  title: string;
+  body?: string;
+  url?: string;
+  ts: number;
+}
+
+/** Active language-practice context (v0.17.0). */
+export interface PracticeContext {
+  language: string;
+  level: string;
+  topic: string;
+  started_at: number;
+}
+
 export interface ConversationStatus {
   running: boolean;
   turns: number;
@@ -1218,7 +1235,19 @@ export interface ConversationStatus {
   stopped_reason: string;
   screen: boolean;
   phase: string;
+  /** Live user transcript while they speak (streaming STT partials). */
+  partial: string;
+  /** Latest whiteboard card (vocab / feedback / screen), if any. */
+  visual: LiveVisualCard | null;
+  /** Active language-practice session, if any. */
+  practice: PracticeContext | null;
   recent: Array<{ ts: number; user: string; reply: string }>;
+}
+
+export interface PracticeStatus {
+  active: boolean;
+  practice: PracticeContext | null;
+  conversation: ConversationStatus;
 }
 
 export async function fetchConversationStatus(): Promise<ConversationStatus> {
@@ -1249,6 +1278,51 @@ export async function startConversation(maxMinutes = 10, screen?: boolean | null
 export async function stopConversation(): Promise<ConversationStatus> {
   const res = await apiFetch('/v1/walmai/conversation/stop', { method: 'POST' });
   if (!res.ok) throw new Error(`Conversation stop failed: ${res.status}`);
+  return res.json();
+}
+
+// ---------------------------------------------------------------------------
+// Language practice + live feed (v0.17.0) — tenmin-grade tutor mode
+// ---------------------------------------------------------------------------
+
+export async function fetchPracticeStatus(): Promise<PracticeStatus> {
+  const res = await apiFetch('/v1/walmai/practice/status');
+  if (!res.ok) throw new Error(`Practice status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function startPractice(opts: {
+  language: string;
+  level?: string;
+  topic?: string;
+  maxMinutes?: number;
+}): Promise<ConversationStatus> {
+  const res = await apiFetch('/v1/walmai/practice/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      language: opts.language,
+      level: opts.level ?? 'beginner',
+      topic: opts.topic ?? '',
+      max_minutes: opts.maxMinutes ?? 0,
+    }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = body.detail || body.error || body.stopped_reason || '';
+    } catch {
+      /* status-only message below */
+    }
+    throw new Error(detail || `Practice start failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function stopPractice(): Promise<ConversationStatus> {
+  const res = await apiFetch('/v1/walmai/practice/stop', { method: 'POST' });
+  if (!res.ok) throw new Error(`Practice stop failed: ${res.status}`);
   return res.json();
 }
 

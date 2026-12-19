@@ -13,6 +13,18 @@ not just describe. A rolling turn history gives follow-ups and spoken
 confirmations ("yes") their context. Without an attached server port the loop
 falls back to the legacy engine bridge (text-only).
 
+v0.17.0 "Live Mode" (tenmin-grade real-time voice):
+* **Turbo STT** — ``voice.listen_stream`` transcribes PARTIALLY while the
+  user is still talking; ``status()["partial"]`` is the live caption.
+* **Turbo TTS** — ``voice.speak_fast`` streams sentence-by-sentence: the
+  first sentence is audible while the rest synthesizes.
+* **Whiteboard** — ``status()["visual"]`` carries cards: vocabulary
+  (practice), pronunciation feedback (practice) and "What JARVIS sees"
+  (screen-aware turns).
+* **Practice mode** — ``start_practice(language, …)`` turns the loop into a
+  language tutor: language-locked STT, tutor-only replies, VOCAB cards and
+  low-confidence-word feedback.
+
 Turn-based by design: the mic listens between replies, not during them, so
 there is no echo/self-triggering. Every failure is honest — repeated microphone
 errors back off exponentially, the orb shows the *error* state and the loop
@@ -45,6 +57,9 @@ _state: dict[str, Any] = {
     "error": "",
     "stopped_reason": "",
     "screen": False,
+    "partial": "",  # live user transcript (streaming STT partials, v0.17.0)
+    "visual": None,  # whiteboard card: vocab / feedback / screen (v0.17.0)
+    "practice": None,  # active language-practice context (v0.17.0)
 }
 _turns: deque[dict[str, Any]] = deque(maxlen=MAX_TURNS_KEPT)
 
@@ -55,7 +70,12 @@ _server_port: int | None = None
 # spoken confirmations have memory even though each HTTP turn is one-shot.
 _history: deque[dict[str, str]] = deque(maxlen=16)
 
-_EXPLICIT_STOP_REASONS = {"stopped by user", "stop phrase heard", "time limit reached"}
+_EXPLICIT_STOP_REASONS = {
+    "stopped by user",
+    "stop phrase heard",
+    "time limit reached",
+    "practice ended",
+}
 
 
 def attach_server(port: int | None) -> None:
@@ -171,13 +191,18 @@ def _record(user: str, reply: str) -> None:
         _turns.append({"ts": time.time(), "user": user, "reply": reply})
 
 
-def start(max_minutes: float = 10.0, screen: bool | None = None) -> dict[str, Any]:
+def start(
+    max_minutes: float = 10.0,
+    screen: bool | None = None,
+    practice: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Start the conversation loop (idempotent). 0 = no time limit.
 
     ``screen`` (default: the ``desktop.conversation_screen`` config) makes
     every turn screen-aware: the foreground window, cursor position and a
     fresh screenshot path are appended to the query — DeskDive's voice+screen
-    live session in text form, no vision model required.
+    live session in text form, no vision model required. ``practice`` (set by
+    ``start_practice``) turns the loop into a language tutor session.
     """
     if screen is None:
         try:
@@ -202,6 +227,9 @@ def start(max_minutes: float = 10.0, screen: bool | None = None) -> dict[str, An
                 "error": "",
                 "stopped_reason": "",
                 "screen": bool(screen),
+                "partial": "",
+                "visual": None,
+                "practice": practice,
             }
         )
         _turns.clear()
@@ -232,6 +260,131 @@ def status() -> dict[str, Any]:
     st["recent"] = recent
     st["phase"] = _phase
     return st
+
+
+# ---------------------------------------------------------------------------
+# Live feed + whiteboard + language practice (v0.17.0, tenmin-grade)
+# ---------------------------------------------------------------------------
+
+
+def _set_partial(text: str) -> None:
+    """Streaming-STT hook: the user's utterance so far, live (HUD captions)."""
+    with _lock:
+        _state["partial"] = text or ""
+
+
+def post_visual(card: dict[str, Any] | None) -> None:
+    """Publish a whiteboard card (vocab / feedback / screen) to the HUD."""
+    with _lock:
+        _state["visual"] = card
+
+
+# Not line-anchored on purpose: models sometimes inline the marker after the
+# reply instead of on its own final line — both must become a card.
+_VOCAB_RE = re.compile(r"VOCAB:\s*(?P<word>[^—–|]+?)\s*[—–|]\s*(?P<rest>.+)$", re.MULTILINE)
+
+
+def _parse_vocab(reply: str) -> tuple[str, dict[str, Any] | None]:
+    """Strip the tutor's ``VOCAB:`` marker line from a spoken reply.
+
+    Returns ``(spoken_text, card_or_None)``. The marker is the practice-mode
+    protocol: the tutor appends exactly one ``VOCAB: word — meaning — hint``
+    line when a genuinely useful new word appeared. The card goes to the
+    whiteboard; the line itself never reaches the TTS.
+    """
+    last = None
+    for m in _VOCAB_RE.finditer(reply or ""):
+        last = m
+    if last is None:
+        return reply, None
+    spoken = _VOCAB_RE.sub("", reply).strip()
+    card = {
+        "kind": "vocab",
+        "title": last.group("word").strip(),
+        "body": last.group("rest").strip(),
+        "ts": time.time(),
+    }
+    return spoken, card
+
+
+def _practice_overlay(text: str) -> str:
+    """Tutor instructions appended to the learner's utterance in practice."""
+    with _lock:
+        prac = dict(_state.get("practice") or {})
+    if not prac:
+        return text
+    lang = prac.get("language") or "the target language"
+    level = prac.get("level") or "beginner"
+    topic = (prac.get("topic") or "").strip()
+    bits = [
+        "[Language practice mode] You are the learner's friendly language tutor.",
+        f"The learner practices {lang} (level: {level})."
+        + (f" Topic: {topic}." if topic else ""),
+        f"Reply ONLY in {lang}; add a short English gloss in parentheses for hard words.",
+        "Correct mistakes gently (the right form, then keep the conversation going).",
+        "When a genuinely useful new word or phrase comes up, append exactly one final line:",
+        "VOCAB: word — meaning — usage hint",
+    ]
+    return text + "\n\n" + " ".join(bits)
+
+
+def _publish_screen_visual(path: Any) -> None:
+    """Copy the turn's screenshot to a fixed live-feed file + post the card.
+
+    The HUD fetches the image from ``/v1/walmai/live/screenshot`` (a fixed
+    state-dir path — never an arbitrary user-supplied file path).
+    """
+    try:
+        import shutil
+
+        from walmai.config import state_dir
+
+        dest = state_dir() / "live-screenshot.png"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+        post_visual(
+            {
+                "kind": "screen",
+                "title": "What JARVIS sees",
+                "url": "/v1/walmai/live/screenshot",
+                "ts": time.time(),
+            }
+        )
+    except Exception:
+        pass  # vision is an enhancement, never a turn blocker
+
+
+def start_practice(
+    language: str,
+    level: str = "beginner",
+    topic: str = "",
+    max_minutes: float = 0.0,
+) -> dict[str, Any]:
+    """Start a language-practice session — the conversation loop as tutor.
+
+    Tenmin's core experience on WalmAI's voice pipeline: JARVIS listens in
+    the target language (STT is language-locked), answers only in that
+    language, corrects mistakes, shows vocabulary on the whiteboard and
+    flags low-confidence words as pronunciation feedback. 0 = no time limit.
+    """
+    language = (language or "").strip()
+    if not language:
+        raise ValueError("practice needs a target language")
+    practice = {
+        "language": language,
+        "level": (level or "beginner").strip() or "beginner",
+        "topic": (topic or "").strip(),
+        "started_at": time.time(),
+    }
+    return start(max_minutes=max_minutes, practice=practice)
+
+
+def stop_practice() -> dict[str, Any]:
+    """End practice (explicit stop — the always-listening watchdog respects it)."""
+    with _lock:
+        _state["practice"] = None
+        _state["stopped_reason"] = "practice ended"
+    return stop()
 
 
 # ---------------------------------------------------------------------------
@@ -286,11 +439,17 @@ def _barge_listener(speak_done: threading.Event) -> None:
         pass  # no mic / stream conflict: barge-in silently degrades
 
 
-def _screen_context() -> str:
-    """Live screen context for this turn: foreground window, cursor, screenshot."""
+def _screen_context() -> tuple[str, Any]:
+    """Live screen context for this turn.
+
+    Returns ``(context_text, screenshot_path_or_None)`` — the path feeds the
+    whiteboard's "What JARVIS sees" card (v0.17.0); ``None`` when capture is
+    unavailable (system access off, headless, …).
+    """
     from walmai import system_access
 
     parts: list[str] = []
+    shot = None
     try:
         fw = system_access.foreground_window() or {}
         title = (fw.get("title") or "").strip()
@@ -303,10 +462,11 @@ def _screen_context() -> str:
     except Exception:
         pass
     try:
-        parts.append(f"screenshot saved to {system_access.screenshot()}")
+        shot = system_access.screenshot()
+        parts.append(f"screenshot saved to {shot}")
     except Exception:
         pass
-    return " | ".join(parts)
+    return " | ".join(parts), shot
 
 
 # ---------------------------------------------------------------------------
@@ -327,9 +487,19 @@ def _run(max_minutes: float) -> None:
                 break
             _set_phase("listening")
             _takeover.clear()
+            _set(partial="")
+            with _lock:
+                prac = dict(_state.get("practice") or {})
+            feedback: list[dict[str, Any]] | None = [] if prac else None
             try:
                 orb_state.set_state("hearing")
-                text = voice.listen_once()
+                # Streaming STT: live partials while the user talks (HUD
+                # captions), language-locked in practice mode.
+                text = voice.listen_stream(
+                    language=prac.get("language") or None,
+                    on_partial=_set_partial,
+                    feedback=feedback,
+                )
             except Exception as exc:  # noqa: BLE001 — mic failure must be honest, not fatal
                 errors += 1
                 _set(error=f"{type(exc).__name__}: {exc}")
@@ -361,17 +531,40 @@ def _run(max_minutes: float) -> None:
                 _state["error"] = ""
             _record(text, "")
 
+            # Pronunciation feedback (practice only): the lowest-confidence
+            # word becomes a whiteboard card — honest, from real STT confidence.
+            if prac and feedback:
+                worst = feedback[0]
+                try:
+                    pct = int(round(float(worst.get("confidence", 0.0)) * 100))
+                except (TypeError, ValueError):
+                    pct = 0
+                post_visual(
+                    {
+                        "kind": "feedback",
+                        "title": f"Pronunciation: {worst.get('word', '?')}",
+                        "body": (
+                            f"heard at {pct}% confidence — the tutor repeated it "
+                            "correctly; try it again"
+                        ),
+                        "ts": time.time(),
+                    }
+                )
+
             if is_stop_phrase(text):
                 _record(text, "(conversation ended)")
                 _set(running=False, stopped_reason="stop phrase heard")
                 break
 
-            # Screen-aware turn (DeskDive voice+screen live session, text form).
-            query = text
+            # Practice overlay (tutor instructions) + screen-aware turn
+            # (DeskDive voice+screen live session, text form).
+            query = _practice_overlay(text) if prac else text
             if _state.get("screen"):
-                ctx = _screen_context()
+                ctx, shot = _screen_context()
                 if ctx:
-                    query = f"{text}\n\n[screen context] {ctx}"
+                    query = f"{query}\n\n[screen context] {ctx}"
+                if shot is not None:
+                    _publish_screen_visual(shot)
 
             _set_phase("thinking")
             orb_state.set_state("thinking")
@@ -384,6 +577,14 @@ def _run(max_minutes: float) -> None:
                 reply = ""
                 _set(error=f"engine: {type(exc).__name__}: {exc}")
             if reply:
+                # Practice protocol: the tutor may append one VOCAB marker
+                # line — it becomes a whiteboard card, never spoken.
+                if prac:
+                    reply, card = _parse_vocab(reply)
+                    if card:
+                        post_visual(card)
+                if not reply:
+                    continue
                 # Rolling session context for follow-ups / spoken confirmations
                 # (the raw utterance, never the screen-context appendix).
                 _history.append({"role": "user", "content": text})
@@ -406,7 +607,9 @@ def _run(max_minutes: float) -> None:
                     target=_barge_listener, args=(speak_done,), daemon=True, name="barge-in"
                 ).start()
                 try:
-                    voice.speak(reply, blocking=True)
+                    # Streaming TTS (v0.17.0): the first sentence is audible
+                    # while the rest synthesizes — tenmin-grade responsiveness.
+                    voice.speak_fast(reply, blocking=True)
                 except Exception as exc:  # noqa: BLE001 — playback failure: turn still counts
                     _set(error=f"playback: {type(exc).__name__}: {exc}")
                 finally:

@@ -688,6 +688,71 @@ def conversation_screen_set(body: ConversationScreenBody) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
+# Language practice + live feed (v0.17.0) — tenmin-grade tutor mode
+# ---------------------------------------------------------------------------
+
+
+class PracticeStartBody(BaseModel):
+    language: str = Field(min_length=1, max_length=64)
+    level: str = Field(default="beginner", max_length=32)
+    topic: str = Field(default="", max_length=200)
+    max_minutes: float = Field(default=0.0, ge=0.0, le=1440.0)
+
+
+@router.get("/practice/status")
+def practice_status() -> JSONResponse:
+    """Practice-mode state: active flag + tutor context + full loop status."""
+    from walmai import conversation
+
+    st = conversation.status()
+    return JSONResponse(
+        {"active": bool(st.get("practice")), "practice": st.get("practice"), "conversation": st}
+    )
+
+
+@router.post("/practice/start")
+def practice_start(body: PracticeStartBody) -> JSONResponse:
+    """Start a language-practice session (the conversation loop as tutor)."""
+    from walmai import conversation
+
+    try:
+        st = conversation.start_practice(
+            body.language,
+            level=body.level,
+            topic=body.topic,
+            max_minutes=body.max_minutes,
+        )
+    except ValueError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
+    return JSONResponse(st, status_code=200 if st.get("running") else 503)
+
+
+@router.post("/practice/stop")
+def practice_stop() -> JSONResponse:
+    """End practice — an explicit stop the always-listening watchdog respects."""
+    from walmai import conversation
+
+    return JSONResponse(conversation.stop_practice())
+
+
+@router.get("/live/screenshot")
+def live_screenshot():
+    """The latest screen-aware turn's screenshot for the whiteboard card.
+
+    Serves a FIXED state-dir file (the conversation loop copies each turn's
+    capture there) — never an arbitrary client-supplied path.
+    """
+    from fastapi.responses import FileResponse
+
+    from walmai.config import state_dir
+
+    p = state_dir() / "live-screenshot.png"
+    if not p.exists():
+        return JSONResponse({"detail": "no live screenshot yet"}, status_code=404)
+    return FileResponse(p, media_type="image/png")
+
+
+# ---------------------------------------------------------------------------
 # Honest session cost — real telemetry only, no default rate card
 # ---------------------------------------------------------------------------
 
