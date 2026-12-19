@@ -36,8 +36,15 @@ if (-not (Test-Path "node_modules")) {
     if ($LASTEXITCODE -ne 0) { Write-Error "npm install failed"; exit 1 }
 }
 Write-Host "vite build..."
-npx vite build
-if ($LASTEXITCODE -ne 0) { Write-Error "vite build failed"; exit 1 }
+# vite and its plugins can write warnings to stderr; under
+# ErrorActionPreference = Stop those would abort the script before we ever
+# reach PyInstaller. Same guard the PyInstaller step below uses.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+npx vite build 2>&1 | ForEach-Object { $_ }
+$viteExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+if ($viteExit -ne 0) { Write-Error "vite build failed"; exit 1 }
 if (-not (Test-Path "dist\index.html")) { Write-Error "frontend/dist missing after build"; exit 1 }
 
 # 2) PyInstaller (install on first run)

@@ -27,10 +27,18 @@ if (-not (Test-Path "node_modules")) {
     npm install --engine-strict=false
     if ($LASTEXITCODE -ne 0) { Write-Error "npm install failed"; exit 1 }
 }
-npx vite build
-if ($LASTEXITCODE -ne 0) { Write-Error "vite build failed"; exit 1 }
-npx cap sync android
-if ($LASTEXITCODE -ne 0) { Write-Error "cap sync failed"; exit 1 }
+# vite and cap sync (and their plugins) can write warnings to stderr; under
+# ErrorActionPreference = Stop those abort the script before gradle ever runs.
+# Same guard the desktop exe build script uses.
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+npx vite build 2>&1 | ForEach-Object { $_ }
+$viteExit = $LASTEXITCODE
+npx cap sync android 2>&1 | ForEach-Object { $_ }
+$capExit = $LASTEXITCODE
+$ErrorActionPreference = $prevEAP
+if ($viteExit -ne 0) { Write-Error "vite build failed"; exit 1 }
+if ($capExit -ne 0) { Write-Error "cap sync failed"; exit 1 }
 
 # 2) Signed Android release
 Set-Location (Join-Path $repo "frontend\android")
