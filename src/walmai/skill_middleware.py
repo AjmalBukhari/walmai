@@ -135,12 +135,18 @@ class SkillInjectionMiddleware:
 
         async def replay() -> dict[str, Any]:
             nonlocal delivered
-            if delivered:
-                # The route reads the body once (request.body()); park the
-                # channel so a stray extra receive() cannot loop.
-                return {"type": "http.request", "body": b"", "more_body": False}
-            delivered = True
-            return {"type": "http.request", "body": new_body, "more_body": False}
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": new_body, "more_body": False}
+            # Body already delivered. Delegate to the ORIGINAL receive so
+            # http.disconnect events flow through untouched. Returning another
+            # (empty) http.request here would break Starlette's disconnect
+            # listener during streaming responses — it raises "Unexpected
+            # message received: http.request" and aborts the SSE stream after
+            # the first chunk. Delegating keeps the receive channel's contract
+            # intact: the body once, then disconnect-or-block like any normal
+            # ASGI server.
+            return await receive()
 
         # `send` is passed through untouched — the streaming response (SSE)
         # is unaffected; only the request body was modified.

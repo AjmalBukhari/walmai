@@ -230,3 +230,82 @@ class TestMiddleware:
             json={"model": "m", "messages": [{"role": "user", "content": "docker"}]},
         )
         assert r.json()["echo_messages"][0]["content"] == "docker"
+
+
+# --------------------------------------------------------------------------
+# Streaming-response regression — the v0.17.1 bug: after delivering the body
+# the middleware returned ANOTHER http.request, which Starlette's disconnect
+# listener rejects ("Unexpected message received: http.request"), aborting SSE
+# streams after the first chunk. These tests lock the fix in.
+# --------------------------------------------------------------------------
+
+
+def test_replay_delegates_to_original_receive_after_body(monkeypatch):
+    """After the injected body is delivered once, the middleware's receive
+    MUST delegate to the original receive (http.disconnect / block) — never a
+    stray http.request. That stray message is what broke streaming."""
+    import asyncio
+
+    monkeypatch.setattr(automation, "relevant_skills_prompt", lambda q, **kw: "BLOCK")
+
+    seen: list = []
+
+    async def app(scope, receive, send):
+        seen.append(await receive())  # the route's body read
+        seen.append(await receive())  # Starlette's disconnect-listener read
+
+    body = json.dumps({"messages": [{"role": "user", "content": "docker"}]}).encode()
+    calls = {"n": 0}
+
+    async def server_receive():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}  # a real server sends this after the body
+
+    async def send(_msg):
+        pass
+
+    async def run():
+        scope = {"type": "http", "method": "POST", "path": skill_middleware.CHAT_PATH}
+        await skill_middleware.SkillInjectionMiddleware(app)(scope, server_receive, send)
+
+    asyncio.run(run())
+
+    assert seen[0]["type"] == "http.request"
+    assert b"BLOCK" in seen[0]["body"]  # injection landed in the body
+    assert seen[1]["type"] == "http.disconnect", (
+        f"middleware returned {seen[1].get('type')} after the body; it must "
+        "delegate to the original receive or streaming responses break"
+    )
+
+
+def test_streaming_response_delivers_all_chunks(monkeypatch):
+    """End-to-end: a multi-chunk streaming response through the middleware
+    must arrive in full (not be aborted after the first chunk)."""
+    fastapi = pytest.importorskip("fastapi")
+    from fastapi.responses import StreamingResponse
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(automation, "relevant_skills_prompt", lambda q, **kw: "BLOCK")
+    app = fastapi.FastAPI()
+
+    @app.post("/v1/chat/completions")
+    async def chat(body: dict):
+        async def gen():
+            for i in range(5):
+                yield f"data: chunk{i}\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    app.add_middleware(skill_middleware.SkillInjectionMiddleware)
+    client = TestClient(app)
+    with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        json={"model": "m", "messages": [{"role": "user", "content": "docker"}]},
+    ) as r:
+        assert r.status_code == 200
+        text = r.read().decode()
+    chunks = [ln for ln in text.splitlines() if ln.startswith("data:")]
+    assert len(chunks) == 5, f"expected 5 streamed chunks, got {len(chunks)}: {text!r}"
