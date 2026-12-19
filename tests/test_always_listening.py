@@ -1,6 +1,7 @@
 """Always-listening (v0.16.0) — the voice-first overlay experience:
 
-* the orb's fixed top-centre home (pure geometry),
+* the orb's home geometry — top-centre default + drag-to-move clamping
+  (pure arithmetic),
 * the always-listening watchdog decision (pure logic),
 * voice turns riding the server's chat pipeline (agent tools execute, rolling
   history gives follow-ups and spoken confirmations their context),
@@ -50,6 +51,64 @@ class TestOrbTopCenter:
         from walmai.orb_widget import top_center_pos
 
         assert top_center_pos(96, 0, 0, 1920, margin=40)[1] == 40
+
+
+class TestOrbDrag:
+    """Draggable orb (v0.17.3): the click/drag split and the on-screen
+    clamp are pure arithmetic — no display needed to lock them in."""
+
+    def test_click_vs_drag_threshold(self):
+        from walmai.orb_widget import exceeded_drag_threshold
+
+        # small jitters stay clicks (sum <= 4 px) ...
+        assert not exceeded_drag_threshold(0, 0)
+        assert not exceeded_drag_threshold(2, 2)
+        # ... deliberate motion is a drag
+        assert exceeded_drag_threshold(5, 0)
+        assert exceeded_drag_threshold(3, 3)
+        assert exceeded_drag_threshold(-4, -1)  # negative offsets count too
+
+    def test_clamp_keeps_orb_on_screen(self):
+        from walmai.orb_widget import clamp_pos
+
+        # inside the rect: untouched
+        assert clamp_pos(500, 100, 96, 125, 0, 0, 1920, 1080) == (500, 100)
+        # dragged off the right/bottom edge: snapped back inside (with margin)
+        x, y = clamp_pos(5000, 5000, 96, 125, 0, 0, 1920, 1080)
+        assert (x, y) == (1920 - 96 - 8, 1080 - 125 - 8)
+        # dragged off the top/left edge
+        assert clamp_pos(-500, -500, 96, 125, 0, 0, 1920, 1080) == (8, 8)
+
+    def test_clamp_respects_secondary_monitor_origin(self):
+        from walmai.orb_widget import clamp_pos
+
+        # monitor to the LEFT/ABOVE: virtual origin goes negative
+        x, y = clamp_pos(-2000, -300, 96, 125, -1920, -200, 3840, 1280)
+        assert x >= -1920 + 8
+        assert y >= -200 + 8
+
+    def test_clamp_oversized_window_pins_to_edge(self):
+        from walmai.orb_widget import clamp_pos
+
+        # window bigger than the screen: pins to the leading edge, never inverts
+        assert clamp_pos(9999, 9999, 2000, 2000, 0, 0, 1920, 1080) == (8, 8)
+
+    def test_position_roundtrip(self, tmp_path, monkeypatch):
+        from walmai import orb_widget
+
+        monkeypatch.setenv("WALMAI_HOME", str(tmp_path))
+        assert orb_widget.load_orb_pos() is None  # no file yet => top-centre home
+        orb_widget.save_orb_pos(123, -456)
+        assert orb_widget.load_orb_pos() == (123, -456)  # survives a restart
+        orb_widget.delete_orb_pos()
+        assert orb_widget.load_orb_pos() is None  # reset works
+
+    def test_corrupt_position_file_is_ignored(self, tmp_path, monkeypatch):
+        from walmai import orb_widget
+
+        monkeypatch.setenv("WALMAI_HOME", str(tmp_path))
+        (tmp_path / "orb-pos.json").write_text("not json", encoding="utf-8")
+        assert orb_widget.load_orb_pos() is None  # corrupt => default home
 
 
 # ---------------------------------------------------------------- config

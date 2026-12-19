@@ -18,8 +18,11 @@ smooth luminance ramp, so faint background pixels dissolve INTO the key
 colour — no black box, no hard edge around the orb (the old near-black
 threshold left mid-dark haze pixels visible as a black rectangle).
 
-Fixed at the TOP CENTER of the screen (v0.16.0): no dragging, no saved
-position — the orb always lives at the same place, re-centred on every show.
+Home is the TOP CENTRE of the screen (v0.16.0), and the orb is DRAGGABLE
+(v0.17.3): drag it anywhere and the position is remembered
+(``orb-pos.json``); a plain click still opens the app. On every show the
+position is clamped to the virtual screen, so a resolution change can
+never strand the orb off-screen.
 Click = open the app. Right-click = menu. Esc = hide.
 """
 
@@ -75,6 +78,86 @@ def top_center_pos(size: int, vx: int, vy: int, vw: int, margin: int = 14) -> tu
     x = vx + max(0, (vw - size) // 2)
     y = vy + margin
     return x, y
+
+
+# Drag-vs-click separation: pointer motion (px, summed over both axes) that
+# still counts as a click. Beyond it the gesture is a drag (move the orb).
+DRAG_THRESHOLD_PX = 4
+
+
+def exceeded_drag_threshold(dx: int, dy: int, threshold: int = DRAG_THRESHOLD_PX) -> bool:
+    """True once pointer motion ``dx``/``dy`` exceeds the click/drag split.
+
+    Pure arithmetic (testable without a display): the same 4 px rule the
+    classic draggable widget used, so a click never accidentally nudges
+    the orb and a deliberate drag always wins.
+    """
+    return abs(dx) + abs(dy) > threshold
+
+
+def clamp_pos(
+    x: int, y: int, w: int, h: int, vx: int, vy: int, vw: int, vh: int, margin: int = 8
+) -> tuple[int, int]:
+    """Keep a ``w``x``h`` window at ``(x, y)`` fully inside the virtual
+    screen rect ``(vx, vy, vw, vh)``, with ``margin`` px of breathing room.
+
+    A window bigger than the screen on an axis pins to that axis's leading
+    edge, so the orb can never be dragged — or left — off-screen. Pure
+    arithmetic (testable without a display).
+    """
+    lo_x, hi_x = vx + margin, vx + vw - w - margin
+    lo_y, hi_y = vy + margin, vy + vh - h - margin
+    if hi_x < lo_x:
+        hi_x = lo_x
+    if hi_y < lo_y:
+        hi_y = lo_y
+    return min(max(x, lo_x), hi_x), min(max(y, lo_y), hi_y)
+
+
+ORB_POS_FILE = "orb-pos.json"
+
+
+def _orb_pos_path():
+    from walmai.config import state_dir
+
+    return state_dir() / ORB_POS_FILE
+
+
+def load_orb_pos() -> tuple[int, int] | None:
+    """The user's dragged orb position ``(x, y)``, or None for the default
+    top-centre home. A missing or corrupt file is None — never raises."""
+    try:
+        import json
+
+        p = _orb_pos_path()
+        if p.exists():
+            pos = json.loads(p.read_text(encoding="utf-8"))
+            return int(pos[0]), int(pos[1])
+    except Exception:
+        pass
+    return None
+
+
+def save_orb_pos(x: int, y: int) -> None:
+    """Remember the orb's dragged position (best effort, never raises)."""
+    try:
+        import json
+
+        p = _orb_pos_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps([int(x), int(y)]), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def delete_orb_pos() -> None:
+    """Forget the saved position so the orb returns to its top-centre home."""
+    try:
+        p = _orb_pos_path()
+        if p.exists():
+            p.unlink()
+    except Exception:
+        pass
 
 
 def theme_colors(base: tuple[int, int, int]) -> dict[str, tuple[int, int, int]]:
@@ -267,8 +350,9 @@ ALPHA = {
 class OrbWidget:
     """Small always-on-top orb with the AI's name under it.
 
-    Fixed at the top centre of the screen. Click = open the app,
-    right-click = menu, Esc = hide.
+    Home is the top centre of the screen; drag it anywhere and the position
+    is remembered. Click = open the app, right-click = menu (incl. reset
+    position), Esc = hide.
     ``set_state`` is thread-safe; frames are pre-rendered in a background
     thread because rendering all looks takes a few seconds.
 
@@ -307,6 +391,12 @@ class OrbWidget:
             self.SIZE = size
         self.state = "idle"
         self._last_esc = 0.0
+        # Drag state: [press_x, press_y, win_x, win_y, moved]; None = idle.
+        self._press: list | None = None
+        # Exact target of the in-flight drag (saved on release, see _drag).
+        self._drag_to: tuple[int, int] | None = None
+        # The user's dragged home (None => the default top-centre spot).
+        self._saved_pos = load_orb_pos()
         self.pil: dict[str, list] = {}
         self._frame_idx = 0
         # Tk objects — created on the orb thread inside run(), never here.
@@ -349,7 +439,7 @@ class OrbWidget:
 
     def _deiconify(self) -> None:
         try:
-            self._place_top_center()
+            self._place_orb()
         except Exception:
             pass
         try:
@@ -451,33 +541,73 @@ class OrbWidget:
         except Exception:
             pass
 
-    def _click(self, _e) -> None:
-        """Left release on the orb = open the app (the orb itself is fixed:
-        top centre — v0.16.0 removed drag-to-move for a stable home)."""
-        self.win.deiconify()
-        self._open()
+    def _down(self, e) -> None:
+        """Record the press: pointer position, window origin, moved flag."""
+        self._press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
+        self._drag_to = None
 
-    def _place_top_center(self) -> None:
-        """(Re)place the orb at the top centre of the virtual screen.
+    def _drag(self, e) -> None:
+        """Move the orb with the pointer once the gesture passes the click
+        threshold — a plain click never nudges it."""
+        if not self._press:
+            return
+        x0, y0, wx, wy, moved = self._press
+        dx, dy = e.x_root - x0, e.y_root - y0
+        if moved or exceeded_drag_threshold(dx, dy):
+            self._press[4] = True
+            # Remember the exact target: the WM applies the move on its own
+            # schedule, so _up saves THIS (deterministic) instead of racing
+            # winfo_x()/winfo_y() against the window manager.
+            self._drag_to = (wx + dx, wy + dy)
+            self.win.geometry(f"+{self._drag_to[0]}+{self._drag_to[1]}")
 
-        Re-placed on every show, so a resolution change (monitor plug/unplug,
-        sleep/wake, DPI shift) snaps the orb back to centre instead of leaving
-        it stranded off-screen.
+    def _up(self, _e) -> None:
+        """Release: a drag remembers the new home, a click opens the app."""
+        was_drag = self._press is not None and self._press[4]
+        self._press = None
+        if was_drag and self._drag_to is not None:
+            save_orb_pos(*self._drag_to)
+            self._saved_pos = self._drag_to
+        elif not was_drag:
+            self.win.deiconify()
+            self._open()
+        self._drag_to = None
+
+    def _reset_position(self) -> None:
+        """Forget the dragged position; the orb returns to its top-centre home."""
+        delete_orb_pos()
+        self._saved_pos = None
+        self._place_orb()
+
+    def _place_orb(self) -> None:
+        """(Re)place the orb: the dragged position if the user has one,
+        otherwise the top-centre home.
+
+        Clamped to the virtual screen on every show, so a resolution change
+        (monitor plug/unplug, sleep/wake, DPI shift) can never strand the
+        orb off-screen — it snaps back INTO view at its remembered spot.
         """
-        vx, vy, vw = 0, 0, self.SIZE + 24
+        vx, vy, vw, vh = 0, 0, self.SIZE + 24, self.SIZE + 24
         try:
             import ctypes
 
             m = ctypes.windll.user32.GetSystemMetrics
-            vx, vy, vw = m(76), m(77), m(78)
+            vx, vy, vw, vh = m(76), m(77), m(78), m(79)
         except Exception:
             try:
                 vw = self.root.winfo_screenwidth()
+                vh = self.root.winfo_screenheight()
             except Exception:
                 pass
-        x, y = top_center_pos(self.SIZE, vx, vy, vw)
+        h = self.SIZE + self.LABEL_H
+        if self._saved_pos is not None:
+            x, y = clamp_pos(
+                self._saved_pos[0], self._saved_pos[1], self.SIZE, h, vx, vy, vw, vh
+            )
+        else:
+            x, y = top_center_pos(self.SIZE, vx, vy, vw)
         try:
-            self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+            self.win.geometry(f"{self.SIZE}x{h}+{x}+{y}")
         except Exception:
             pass
 
@@ -556,17 +686,22 @@ class OrbWidget:
             self.SIZE // 2, ty, text=self.label,
             fill="#%02x%02x%02x" % self._colors["idle"], font=font,
         )
-        self._place_top_center()
+        self._place_orb()
 
         menu = tk.Menu(self.win, tearoff=0)
         menu.add_command(label=f"Open {self.label}", command=self._open)
+        menu.add_command(
+            label="Reset position (top centre)", command=self._reset_position
+        )
         menu.add_command(
             label=f"{'✓ ' if self._click_through else ''}Click-through (clicks pass through orb)",
             command=self._toggle_click_through,
         )
         menu.add_command(label="Hide orb", command=self._hide)
         for ev, fn in (
-            ("<ButtonRelease-1>", self._click),
+            ("<ButtonPress-1>", self._down),
+            ("<B1-Motion>", self._drag),
+            ("<ButtonRelease-1>", self._up),
             ("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root)),
         ):
             self.canvas.bind(ev, fn)
