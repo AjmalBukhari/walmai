@@ -3,6 +3,19 @@
 WalmAI follows semantic versioning. One quiet entry per change; see
 `.specify/memory/constitution.md` for the rules that govern releases.
 
+## [0.17.2] — 2026-12-19
+
+### Fixed
+- **Chat streaming no longer truncates after the first token.** The 0.17.1
+  skill-injection middleware returned an extra (empty) `http.request` after
+  delivering the request body. Starlette's disconnect listener rejects a second
+  `http.request` ("Unexpected message received"), which aborted SSE streams
+  after the first role-delta chunk. The middleware now delegates to the
+  original `receive()` once the body is delivered, keeping the ASGI receive
+  contract intact — token-by-token streaming works with auto-injection on.
+  Adds a deterministic receive-contract regression test and an end-to-end
+  multi-chunk streaming test (both fail against 0.17.1, pass against 0.17.2).
+
 ## [0.17.1] — 2026-12-19
 
 ### Added
